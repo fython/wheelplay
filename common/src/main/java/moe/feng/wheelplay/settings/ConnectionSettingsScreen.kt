@@ -23,13 +23,6 @@ internal fun ConnectionSettingsScreen(state: SettingsState, actions: SettingsAct
             R.string.settings_auto_connect,
             R.string.settings_auto_connect_description,
         )
-        SettingsToggle(
-            state,
-            actions,
-            ToggleSetting.AUTO_START,
-            R.string.settings_auto_start,
-            R.string.settings_auto_start_description,
-        )
         SettingsRow(settingsString(R.string.settings_iphone), state.phoneName, "settings:phone") {
             actions.command(SettingsCommand.SELECT_PHONE)
         }
@@ -49,6 +42,7 @@ internal fun ConnectionSettingsScreen(state: SettingsState, actions: SettingsAct
                 credentials = true
             else actions.choice(ChoiceSetting.WIRELESS, index)
         }
+        SettingsDescription(R.string.settings_network_description)
         if (state.selected(ChoiceSetting.WIRELESS) == 0)
             SettingsDescription(R.string.settings_wifi_direct_description)
         else {
@@ -69,6 +63,8 @@ internal fun ConnectionSettingsScreen(state: SettingsState, actions: SettingsAct
             }
         }
     }
+    SettingsButton(R.string.settings_wireless_help) { actions.command(SettingsCommand.WIRELESS_HELP) }
+    SettingsButton(R.string.settings_bluetooth_settings) { actions.command(SettingsCommand.BLUETOOTH_SETTINGS) }
     if (credentials)
         HotspotCredentialsDialog(state, { credentials = false }) { ssid, password ->
             actions.credentials(ssid, password)?.let {

@@ -189,7 +189,7 @@ class SourceNavigationTest : ComposeSettingsTest() {
             text("ICCOA CarLink test.carlink").performClick()
             val old = WebSession.sourceControl.snapshot()
             action("HOME_SETTINGS")
-            tap("plugin:manage:test.carlink"); tap("plugin:disable:test.carlink"); tap("nav:service")
+            source("plugins"); tap("plugin:manage:test.carlink"); tap("plugin:disable:test.carlink"); tap("nav:service")
             text("切换输入源：CarPlay (iPhone)").assertExists(); assertNull(projectionSessions.snapshot())
             text("默认选择已恢复为 CarPlay").assertExists()
             assertEquals("carplay", WheelPlayPreferences.homeSource(context))
@@ -225,6 +225,59 @@ class SourceNavigationTest : ComposeSettingsTest() {
             text("Nearby devices permission missing").assertExists(); action("HOME_SETTINGS")
             text("Nearby devices permission missing").assertExists(); registry.beginAttempt(plugin); refresh()
             text("Nearby devices permission missing").assertDoesNotExist()
+        } } finally { discoverPlugins(); registry.refresh() }
+    }
+
+    @Test fun settingsRoutesToTheSelectedPluginAndReturnsFromItsExternalSettings() {
+        val context = RuntimeEnvironment.getApplication()
+        installPlugin("test.selected", null)
+        installPlugin("test.other", null)
+        discoverPlugins("test.selected", "test.other")
+        val registry = projectionPlugins(context)
+        registry.refresh()
+        registry.entries().forEach { registry.setEnabled(it, true) }
+        val plugin = registry.entries().single { it.component.packageName == "test.selected" }
+        WheelPlayPreferences.saveHomeSource(context, plugin.id)
+        try { withActivity { controller ->
+            SettingsNavigation.open(controller.get(), "输入源设置", compose)
+            compose.onNodeWithTag("plugin:settings:test.selected").assertExists()
+            compose.onNodeWithTag("plugin:settings:test.other").assertDoesNotExist()
+            tap("plugin:settings:test.selected")
+            val intent = shadowOf(controller.get()).nextStartedActivity
+            assertEquals(ComponentName("test.selected", "test.selected.Settings"), intent.component)
+            assertNotNull(intent.getParcelableExtra<android.os.ResultReceiver>(ProjectionPlugin.EXTRA_SETTINGS_BRIDGE))
+            controller.pause().stop().restart().start().resume()
+            compose.onNodeWithTag("settings:switch-source").assertExists()
+            compose.onNodeWithTag("plugin:settings:test.selected").assertExists()
+            controller.recreate()
+            compose.onNodeWithTag("plugin:settings:test.selected").assertExists()
+            registry.setEnabled(plugin, false)
+            refresh()
+            compose.onNodeWithTag("plugin:settings:test.selected").assertDoesNotExist()
+            compose.onNodeWithTag("category:CARPLAY_DISPLAY").assertExists()
+            text("默认选择已恢复为 CarPlay").assertExists()
+            assertNull(projectionSessions.snapshot())
+        } } finally { discoverPlugins(); registry.refresh() }
+    }
+
+    @Test fun aPluginWithoutSettingsStillHasItsOwnPageAndSourceSwitcher() {
+        val context = RuntimeEnvironment.getApplication()
+        installPlugin("test.nooptions", null, settings = false)
+        discoverPlugins("test.nooptions")
+        val registry = projectionPlugins(context)
+        registry.refresh()
+        val plugin = registry.entries().single()
+        registry.setEnabled(plugin, true)
+        WheelPlayPreferences.saveHomeSource(context, plugin.id)
+        try { withActivity { controller ->
+            SettingsNavigation.open(controller.get(), "输入源设置", compose)
+            text("此输入源暂无可配置项。").assertExists()
+            compose.onNodeWithTag("plugin:settings:test.nooptions").assertDoesNotExist()
+            tap("settings:switch-source")
+            text("VNC").performClick()
+            compose.onNodeWithTag("action:VNC").assertExists()
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+            assertNull(projectionSessions.snapshot())
         } } finally { discoverPlugins(); registry.refresh() }
     }
 
@@ -341,7 +394,7 @@ class SourceNavigationTest : ComposeSettingsTest() {
             }
         } finally { RuntimeEnvironment.setQualifiers("zh-rCN-mdpi") }
     }
-    private fun installPlugin(pkg: String, sourceId: String?, api: Int = ProjectionPlugin.API_VERSION) {
+    private fun installPlugin(pkg: String, sourceId: String?, api: Int = ProjectionPlugin.API_VERSION, settings: Boolean = true) {
         val context = RuntimeEnvironment.getApplication()
         val pm = shadowOf(context.packageManager)
         val app = ApplicationInfo().apply { packageName = pkg; uid = 12345; enabled = true }
@@ -354,7 +407,7 @@ class SourceNavigationTest : ComposeSettingsTest() {
                 metaData = Bundle().apply {
                     putInt(ProjectionPlugin.META_API_VERSION, api)
                     putString(ProjectionPlugin.META_SOURCE_ID, sourceId)
-                    putString(ProjectionPlugin.META_SETTINGS_ACTIVITY, ".Settings")
+                    if (settings) putString(ProjectionPlugin.META_SETTINGS_ACTIVITY, ".Settings")
                 }
             })
             activities = arrayOf(ActivityInfo().apply {

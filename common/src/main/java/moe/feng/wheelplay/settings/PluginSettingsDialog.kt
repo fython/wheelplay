@@ -87,8 +87,12 @@ internal fun PluginSettingsDialog(plugin: InstalledProjectionPlugin, lifecycle: 
         }
     }
 
-    LaunchedEffect(client, active) {
-        if (!active) return@LaunchedEffect
+    // Capture the same value used as the effect key. The lifecycle observer can set active
+    // before the first coroutine runs; reading it live lets the inactive effect consume
+    // the initial request just before recomposition cancels that effect.
+    val lifecycleActive = active
+    LaunchedEffect(client, lifecycleActive) {
+        if (!lifecycleActive) return@LaunchedEffect
         for ((method, extras) in commands) {
             busy = true
             try {
@@ -103,8 +107,8 @@ internal fun PluginSettingsDialog(plugin: InstalledProjectionPlugin, lifecycle: 
             if (reloadPending) { reloadPending = false; submit() }
         }
     }
-    LaunchedEffect(plugin, active) {
-        if (!active) return@LaunchedEffect
+    LaunchedEffect(plugin, lifecycleActive) {
+        if (!lifecycleActive) return@LaunchedEffect
         while (true) {
             delay(1000)
             if (!projectionPlugins(context).entries().contains(plugin)) {

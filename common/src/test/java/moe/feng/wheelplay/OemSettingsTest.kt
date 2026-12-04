@@ -31,7 +31,7 @@ class OemSettingsTest : ComposeSettingsTest() {
         get() = RuntimeEnvironment.getApplication()
 
     private fun openSettings(activity: WheelPlayActivity) {
-        SettingsNavigation.open(activity, "车厂与定位", compose)
+        SettingsNavigation.open(activity, "车辆与定位", compose)
     }
 
     private fun png(width: Int = 64, height: Int = 64): ByteArray {

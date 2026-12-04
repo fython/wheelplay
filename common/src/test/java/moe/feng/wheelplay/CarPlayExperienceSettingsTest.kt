@@ -34,7 +34,7 @@ class CarPlayExperienceSettingsTest : ComposeSettingsTest() {
                 "音频输出" -> "音频与麦克风" to "choice:AUDIO_OUTPUT"
                 "麦克风来源" -> "音频与麦克风" to "choice:MICROPHONE"
                 "浏览器离线后的处理" -> "浏览器设备" to "choice:OFFLINE"
-                "画面安全区域" -> "画面与串流" to "settings:safe-area"
+                "画面安全区域" -> "显示与布局" to "settings:safe-area"
                 else -> "画面与串流" to "choice:APPEARANCE"
             }
         if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty())
@@ -104,9 +104,9 @@ class CarPlayExperienceSettingsTest : ComposeSettingsTest() {
         val controller = Robolectric.buildActivity(WheelPlayActivity::class.java).setup()
         val activity = controller.get()
         openSettings(activity)
-        choose(activity, "CarPlay 昼夜模式", 2)
+        choose(activity, "投屏昼夜模式", 2)
         assertEquals(CarPlayAppearance.NIGHT, AirPlayPersistence.loadAppearance(context))
-        choose(activity, "CarPlay 昼夜模式", 1, save = false)
+        choose(activity, "投屏昼夜模式", 1, save = false)
         assertEquals(CarPlayAppearance.NIGHT, AirPlayPersistence.loadAppearance(context))
         choose(activity, "音频输出", 1)
         assertTrue(AirPlayPersistence.loadBrowserAudioPlayback(context))
@@ -124,7 +124,7 @@ class CarPlayExperienceSettingsTest : ComposeSettingsTest() {
         controller.pause().stop().destroy()
         val next = Robolectric.buildActivity(WheelPlayActivity::class.java).setup()
         openSettings(next.get())
-        row(next.get(), "CarPlay 昼夜模式").assertTextContains("始终夜间")
+        row(next.get(), "投屏昼夜模式").assertTextContains("始终夜间")
         row(next.get(), "麦克风来源").assertTextContains("禁用麦克风")
         next.pause().stop().destroy()
         WebSession.setMicrophoneSource(context, CarPlayMicrophoneSource.ANDROID)
@@ -153,7 +153,7 @@ class CarPlayExperienceSettingsTest : ComposeSettingsTest() {
         val controller = Robolectric.buildActivity(WheelPlayActivity::class.java).setup()
         val activity = controller.get()
         try {
-            openSettings(activity)
+            SettingsNavigation.open(activity, "显示与布局", compose)
             clickTag("settings:safe-area")
             compose.onNodeWithText("上边留白").performTextReplacement("41")
             saveInput()

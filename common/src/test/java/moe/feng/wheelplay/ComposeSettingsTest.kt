@@ -3,6 +3,8 @@ package moe.feng.wheelplay
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import org.junit.Rule
 
 /**
@@ -11,8 +13,9 @@ import org.junit.Rule
  * loop: https://github.com/robolectric/robolectric/issues/8460. Responsive screenshot coverage
  * lives separately in SettingsCategoryNavigationTest.
  */
-open class ComposeSettingsTest {
-    @get:Rule val compose = createEmptyComposeRule()
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+open class ComposeSettingsTest(effectContext: CoroutineContext = EmptyCoroutineContext) {
+    @get:Rule val compose = createEmptyComposeRule(effectContext)
 
     protected fun clickTag(tag: String) {
         val node = compose.onNodeWithTag(tag)

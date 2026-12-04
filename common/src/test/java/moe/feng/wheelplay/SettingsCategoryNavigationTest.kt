@@ -37,10 +37,18 @@ class SettingsCategoryNavigationTest : ComposeSettingsTest() {
         try {
             SettingsNavigation.open(activity, "画面与串流", compose)
             compose.onNodeWithTag("choice:APPEARANCE").assertExists()
+            compose.onNodeWithTag("settings:safe-area").assertDoesNotExist()
+            compose.onNodeWithTag("toggle:HEVC").assertDoesNotExist()
             compose.onNodeWithTag("choice:MICROPHONE").assertDoesNotExist()
             compose.onNodeWithTag("text:HTTP_PORT").assertDoesNotExist()
             back()
-            SettingsCategory.entries.forEach {
+            SettingsCategory.carPlayCategories.forEach {
+                compose.onNodeWithTag("category:${it.name}").assertDoesNotExist()
+            }
+            val sourceBounds = compose.onNodeWithTag("category:SOURCE").fetchSemanticsNode().boundsInRoot
+            val displayBounds = compose.onNodeWithTag("category:DISPLAY").fetchSemanticsNode().boundsInRoot
+            assertTrue(sourceBounds.bottom <= displayBounds.top)
+            SettingsCategory.indexCategories.forEach {
                 compose.onNodeWithTag("category:${it.name}").assertExists()
             }
             SettingsNavigation.open(activity, "音频与麦克风", compose)
@@ -63,7 +71,7 @@ class SettingsCategoryNavigationTest : ComposeSettingsTest() {
         val activity = controller.get()
         try {
             SettingsNavigation.open(activity, "画面与串流", compose)
-            compose.onNodeWithTag("toggle:HEVC").performScrollTo()
+            compose.onNodeWithTag("choice:RECOVERY").performScrollTo()
             val displayOffset = scrollY()
             assertTrue(displayOffset > 0)
             back()
@@ -90,19 +98,20 @@ class SettingsCategoryNavigationTest : ComposeSettingsTest() {
             for ((category, tag) in
                 listOf(
                     "iPhone 连接" to "settings:phone",
-                    "画面与串流" to "choice:FPS",
+                    "显示与布局" to "choice:FPS",
+                    "画面与串流" to "choice:STREAM",
                     "音频与麦克风" to "choice:MICROPHONE",
-                    "车厂与定位" to "choice:LOCATION",
+                    "车辆与定位" to "choice:LOCATION",
                     "浏览器设备" to "settings:devices",
                     "Web 服务" to "text:HTTP_PORT",
                     "Tesla 兼容（实验）" to "choice:TESLA_MODE",
                     "CarPlay 认证资源" to "settings:download",
+                    "应用与启动" to "toggle:AUTO_START",
                     "帮助与关于" to "settings:source",
                 )) {
                 SettingsNavigation.open(activity, category, compose)
                 compose.onNodeWithTag(tag).assertExists()
             }
-            back()
             compose.onNodeWithText("本项目基于 DiPlay 修改").performScrollTo().performClick()
             assertEquals(
                 "https://github.com/shihabal3amri/DiPlay",
@@ -118,7 +127,7 @@ class SettingsCategoryNavigationTest : ComposeSettingsTest() {
         val controller = Robolectric.buildActivity(WheelPlayActivity::class.java).setup()
         var activity = controller.get()
         try {
-            SettingsNavigation.open(activity, "画面与串流", compose)
+            SettingsNavigation.open(activity, "显示与布局", compose)
             compose.onNodeWithTag("toggle:HEVC").performScrollTo()
             val offset = scrollY()
             assertTrue(offset > 0)
@@ -126,7 +135,7 @@ class SettingsCategoryNavigationTest : ComposeSettingsTest() {
             compose.onNodeWithTag("nav:phone").performClick()
             compose.onNodeWithTag("nav:settings").performClick()
 
-            compose.onNodeWithTag("choice:APPEARANCE").assertExists()
+            compose.onNodeWithTag("choice:DISPLAY_SIZE").assertExists()
             assertSame(host, activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0))
             assertEquals(offset, scrollY())
             compose.runOnIdle {
@@ -135,7 +144,7 @@ class SettingsCategoryNavigationTest : ComposeSettingsTest() {
             assertEquals(offset, scrollY())
             controller.recreate()
             activity = controller.get()
-            compose.onNodeWithTag("choice:APPEARANCE").assertExists()
+            compose.onNodeWithTag("choice:DISPLAY_SIZE").assertExists()
             compose.onNodeWithTag("nav:settings").assertIsSelected()
             assertEquals(offset, scrollY())
             back()
@@ -158,6 +167,13 @@ class SettingsCategoryNavigationTest : ComposeSettingsTest() {
                 captureSettings(activity, "audio-$width-$fontScale")
                 back()
                 captureSettings(activity, "index-$width-$fontScale")
+                compose.onNodeWithTag("category:SOURCE").performScrollTo().performClick()
+                captureSettings(activity, "carplay-settings-$width-$fontScale")
+                compose.onNodeWithTag("settings:switch-source").assertIsDisplayed()
+                compose.onNodeWithTag("category:CARPLAY_DISPLAY").performScrollTo().performClick()
+                captureSettings(activity, "carplay-display-$width-$fontScale")
+                back()
+                back()
                 compose.onNodeWithTag("category:HELP").performScrollTo().assertIsDisplayed()
                 val page = compose.onNodeWithTag("settings:page").fetchSemanticsNode().boundsInRoot
                 assertTrue(page.height > 100)

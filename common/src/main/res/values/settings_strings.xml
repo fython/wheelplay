@@ -2,12 +2,12 @@
 <!-- UI copy adapted from DiAuto / DiPlay. See docs/THIRD_PARTY_NOTICES.md. -->
 <resources>
     <string name="settings_title">Settings</string>
-    <string name="settings_index_summary">Choose a category to adjust CarPlay and the browser experience.</string>
+    <string name="settings_index_summary">Configure your input source and shared browser experience.</string>
     <string name="settings_back">Back to settings</string>
     <string name="settings_connection">iPhone connection</string>
     <string name="settings_connection_summary">Automatic connection, paired iPhone, wireless network</string>
     <string name="settings_display">Display &amp; streaming</string>
-    <string name="settings_display_summary">Day/night mode, size, safe area, video codec</string>
+    <string name="settings_display_summary">Projection day/night mode, browser size, streaming and image quality</string>
     <string name="settings_audio">Audio &amp; microphone</string>
     <string name="settings_audio_summary">Audio output, microphone source, audio buffering</string>
     <string name="settings_vehicle">Vehicle &amp; location</string>
@@ -22,11 +22,8 @@
     <string name="settings_authentication_summary">Import from a DiPlay APK or select your own files</string>
     <string name="settings_help">Help &amp; about</string>
     <string name="settings_help_summary">Permissions, connection help, diagnostics, source code</string>
-    <string name="settings_display_effect">Day/night mode and image format/quality apply immediately. Other display and streaming changes reconnect the iPhone.</string>
-    <string name="settings_audio_effect">Audio output changes apply immediately. Changing the microphone source reconnects the iPhone.</string>
-    <string name="settings_next_connection">Changes apply the next time the iPhone connects.</string>
     <string name="settings_upstream_title">Based on DiPlay</string>
-    <string name="settings_upstream_description">If your head unit can install Android apps, try DiPlay for a better experience. WheelPlay provides CarPlay through a browser without modifying the head unit.</string>
+    <string name="settings_upstream_description">WheelPlay is based on DiPlay. If your head unit supports Android apps, you can also try DiPlay directly.</string>
     <string name="settings_auth_missing_summary">No valid resources configured · Import to enable CarPlay</string>
     <string name="settings_save">Save</string>
     <string name="settings_cancel">Cancel</string>
@@ -36,7 +33,7 @@
     <string name="settings_auto_connect">Connect when the app opens</string>
     <string name="settings_auto_connect_description">Use the last connection method and selected iPhone.</string>
     <string name="settings_auto_start">Open after device startup</string>
-    <string name="settings_auto_start_description">Requires the system to allow automatic startup.</string>
+    <string name="settings_auto_start_description">Applies on the next device startup. Requires the system to allow automatic startup.</string>
     <string name="settings_iphone">iPhone</string>
     <string name="settings_unselected">Not selected</string>
     <string name="settings_wireless_connection">Wireless connection</string>
@@ -53,11 +50,11 @@
     <string name="settings_buffer_default">300 ms · Default</string>
     <string name="settings_buffer_stable">1000 ms · More stable</string>
     <string name="settings_audio_output">Audio output</string>
-    <string name="settings_audio_output_description">Switches immediately. Falls back to Android when the browser is not ready or is offline. You may need to tap the browser page to enable sound.</string>
+    <string name="settings_audio_output_description">Applies immediately where supported. Browser playback may require a tap on the page; fallback behavior depends on the input source.</string>
     <string name="settings_microphone">Microphone source</string>
-    <string name="settings_microphone_description">Reconnects after changes. The browser microphone requires trusted HTTPS and permission; Android is used until it is ready. Disabling stops uploads and removes the microphone capability.</string>
-    <string name="settings_appearance">CarPlay day/night mode</string>
-    <string name="settings_appearance_description">Sent to the iPhone immediately. Follow Android uses this service device\'s system day/night mode.</string>
+    <string name="settings_microphone_description">Updates microphone routing immediately; CarPlay reconnects, and other sources may need reconnection to negotiate microphone support. Browser input requires trusted HTTPS and permission.</string>
+    <string name="settings_appearance">Projection day/night mode</string>
+    <string name="settings_appearance_description">Sent immediately to input sources that support day/night mode. Follow Android uses the system mode of this device.</string>
     <string name="settings_display_size">CarPlay display size</string>
     <string name="settings_display_size_description">Adjust the size of CarPlay icons and text. Applying reconnects the iPhone.</string>
     <string name="settings_legacy_safe_area">Keep existing safe area</string>
@@ -66,7 +63,7 @@
     <string name="settings_safe_area">Display safe area</string>
     <string name="settings_safe_area_description">Add margins where head-unit controls cover the edges, scaled to the display resolution. Saving reconnects the iPhone to lay out CarPlay inside the safe area. Touch coordinates still cover the full display.</string>
     <string name="settings_adaptive_size">Adapt to browser size</string>
-    <string name="settings_adaptive_size_description">Negotiate the CarPlay resolution using the browser\'s actual aspect ratio. Browser size changes reconnect the iPhone.</string>
+    <string name="settings_adaptive_size_description">Immediately passes the browser viewport to input sources that support size negotiation. The source may resize or require reconnection.</string>
     <string name="settings_resolution">Resolution</string>
     <string name="settings_original_resolution">Original resolution</string>
     <string name="settings_resolution_lower" formatted="false">80% · Lower load</string>
@@ -75,13 +72,13 @@
     <string name="settings_fps_30">30 fps · Lower load</string>
     <string name="settings_fps_60">60 fps · Smoother</string>
     <string name="settings_stream">Streaming technology</string>
-    <string name="settings_stream_description">WebRTC passes H.264 / HEVC through and falls back to image streaming (about 15 fps) if unsupported. Set the negotiated frame rate to 60 for 60 fps. Check the web page for the actual frame rate.</string>
+    <string name="settings_stream_description">WebRTC passes through supported video codecs and falls back to image streaming when needed. Applies on reconnection; a connected CarPlay session reconnects automatically.</string>
     <string name="settings_recovery">WebRTC interruption tolerance</string>
     <string name="settings_recovery_description">Keep the last frame and wait for recovery during brief interruptions. Fall back to JPEG only after the selected interval. This adds no video buffering; unsupported codecs and failed connections still fall back immediately. Applies on the next browser connection.</string>
     <string name="settings_hevc">Allow iPhone HEVC</string>
     <string name="settings_hevc_description">Applies on the next connection. Requires browser HEVC / WebRTC support, otherwise falls back to JPEG. Uses H.264 when disabled.</string>
     <string name="settings_right_hand">Right-hand drive layout</string>
-    <string name="settings_right_hand_description">Move CarPlay controls to the right.</string>
+    <string name="settings_right_hand_description">Moves CarPlay controls to the right. Applies on the next CarPlay connection.</string>
     <string name="settings_safe_area_preview">Display safe area preview</string>
     <string name="settings_safe_area_hint" formatted="false">Drag an edge or enter a percentage. Each margin accepts 0–40%; 0 means no margin. Save to apply; an active CarPlay connection will reconnect.</string>
     <string name="settings_margin_top">Top margin</string>
@@ -110,7 +107,7 @@
     <string name="settings_navigation">Navigation output</string>
     <string name="settings_navigation_manufacturer">For compatible %1$s devices.</string>
     <string name="settings_navigation_output">Head-up display &amp; instrument navigation</string>
-    <string name="settings_navigation_description">Show navigation arrows, distance and road names. Support depends on the vehicle.</string>
+    <string name="settings_navigation_description">Applies immediately. Show navigation arrows, distance and road names on compatible vehicles.</string>
     <string name="settings_web_listeners">Web listeners</string>
     <string name="settings_http_port">HTTP port</string>
     <string name="settings_https_port">Web HTTPS port</string>
@@ -172,7 +169,7 @@
     <string name="settings_import_files_title">Choose two matching files</string>
     <string name="settings_import_files_message">First select identity.pk8 (PKCS#8 private key), then certificate.p7b (P-256 certificate). Both must belong to the same identity. Canceling or failed validation preserves existing resources.</string>
     <string name="settings_permissions_help">Permissions &amp; connection help</string>
-    <string name="settings_permissions_description">Nearby devices permission connects the iPhone; the microphone is used for Siri and calls. Wireless connections on older Android versions also require location permission. USB mode may request local VPN permission.</string>
+    <string name="settings_permissions_description">Permissions depend on the input source and enabled features. Grant nearby device, microphone or location access when requested by the relevant connection flow.</string>
     <string name="settings_fingerprint">Browser HTTPS certificate</string>
     <string name="settings_fingerprint_description">View this device\'s certificate fingerprint</string>
     <string name="settings_app_permissions">App permissions</string>
@@ -231,4 +228,29 @@
     <string name="plugin_settings_edit">Edit</string>
     <string name="plugin_settings_reconnect">Applies on the next connection</string>
     <string name="plugin_settings_save">Save</string>
+    <string name="settings_input_source">Input source settings</string>
+    <string name="settings_input_source_summary">Configure the selected input source</string>
+    <string name="settings_source_label">Input source</string>
+    <string name="settings_back_source">Back to CarPlay settings</string>
+    <string name="settings_carplay_display">Display &amp; layout</string>
+    <string name="settings_carplay_display_summary">Display size, safe area, resolution, frame rate, codec and driving side</string>
+    <string name="settings_carplay_summary">Connection, display and vehicle configuration</string>
+    <string name="settings_carplay_scope">These settings only apply to CarPlay. Shared display and audio options are on the main settings page.</string>
+    <string name="settings_application">App &amp; startup</string>
+    <string name="settings_application_summary">Open WheelPlay after device startup</string>
+    <string name="settings_source_no_options">This input source has no configurable options.</string>
+    <string name="settings_other_source_running">Currently running: %1$s. Switching the selected source does not stop or connect a session.</string>
+    <string name="settings_shared_scope">Shared preferences for input sources that support these features. Availability depends on the input source.</string>
+    <string name="settings_active_source">Current session: %1$s</string>
+    <string name="settings_no_active_source">No input source is connected.</string>
+    <string name="settings_audio_unsupported">The current input source does not provide audio playback.</string>
+    <string name="settings_audio_source_managed">Audio output is managed by the current input source.</string>
+    <string name="settings_audio_browser_waiting">Browser audio is not ready; fallback depends on the input source.</string>
+    <string name="settings_microphone_unsupported">The current input source does not provide microphone input.</string>
+    <string name="settings_microphone_source_managed">Microphone input is managed by the current input source.</string>
+    <string name="settings_microphone_browser_waiting">Browser microphone is not ready; fallback depends on the input source.</string>
+    <string name="settings_audio_buffer_description">Updates browser audio buffering immediately. A connected CarPlay session will reconnect.</string>
+    <string name="settings_carplay_resolution_effect">Changing the negotiated resolution reconnects CarPlay.</string>
+    <string name="settings_carplay_fps_effect">Changing the negotiated frame rate reconnects CarPlay. The actual rate depends on the input and browser.</string>
+    <string name="settings_network_description">Changing the network mode reconnects an active CarPlay session.</string>
 </resources>

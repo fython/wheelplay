@@ -2,15 +2,15 @@
 <!-- UI copy adapted from DiAuto / DiPlay. See docs/THIRD_PARTY_NOTICES.md. -->
 <resources>
     <string name="settings_title">設定</string>
-    <string name="settings_index_summary">選擇分類以調整 CarPlay 和瀏覽器體驗。</string>
+    <string name="settings_index_summary">設定輸入來源及共用的瀏覽器體驗。</string>
     <string name="settings_back">返回設定</string>
     <string name="settings_connection">iPhone 連線</string>
     <string name="settings_connection_summary">自動連線、已配對的 iPhone、無線連線</string>
     <string name="settings_display">畫面與串流</string>
-    <string name="settings_display_summary">晝夜模式、尺寸、安全區域、影片編碼</string>
+    <string name="settings_display_summary">投影晝夜模式、瀏覽器尺寸、串流與圖片品質</string>
     <string name="settings_audio">音訊與麥克風</string>
     <string name="settings_audio_summary">音訊輸出、麥克風來源、音訊緩衝</string>
-    <string name="settings_vehicle">車廠與定位</string>
+    <string name="settings_vehicle">車輛與定位</string>
     <string name="settings_vehicle_summary">OEM 名稱和圖示、定位來源、導航輸出</string>
     <string name="settings_browser">瀏覽器裝置</string>
     <string name="settings_browser_summary">裝置管理、瀏覽器離線後的處理</string>
@@ -22,11 +22,8 @@
     <string name="settings_authentication_summary">從 DiPlay APK 匯入或選擇自定義資源</string>
     <string name="settings_help">幫助與關於</string>
     <string name="settings_help_summary">應用程式權限、連線幫助、診斷報告、原始碼</string>
-    <string name="settings_display_effect">晝夜模式、圖片格式與品質立即生效；其他畫面或串流引數修改後會重新連線。</string>
-    <string name="settings_audio_effect">音訊輸出立即生效；修改麥克風來源會重新連線。</string>
-    <string name="settings_next_connection">修改後在下次連線 iPhone 生效。</string>
     <string name="settings_upstream_title">本專案基於 DiPlay 修改</string>
-    <string name="settings_upstream_description">如果車機可以直接安裝任意 Android 應用程式，可以嘗試直接使用 DiPlay 以獲得更佳的體驗。本專案旨在透過瀏覽器提供無侵入 CarPlay 支援。</string>
+    <string name="settings_upstream_description">WheelPlay 基於 DiPlay 修改。如果車機支援安裝 Android 應用程式，也可以嘗試直接使用 DiPlay。</string>
     <string name="settings_auth_missing_summary">尚未配置有效資源 · 匯入後可啟動 CarPlay</string>
     <string name="settings_save">儲存</string>
     <string name="settings_cancel">取消</string>
@@ -36,7 +33,7 @@
     <string name="settings_auto_connect">開啟應用程式時自動連線</string>
     <string name="settings_auto_connect_description">使用上次的連線方式和已選擇的 iPhone。</string>
     <string name="settings_auto_start">裝置啟動後開啟</string>
-    <string name="settings_auto_start_description">需要系統允許應用程式自動啟動。</string>
+    <string name="settings_auto_start_description">下次裝置啟動生效，需要系統允許應用程式自動啟動。</string>
     <string name="settings_iphone">iPhone</string>
     <string name="settings_unselected">未選擇</string>
     <string name="settings_wireless_connection">無線連線</string>
@@ -53,11 +50,11 @@
     <string name="settings_buffer_default">300 ms · 預設</string>
     <string name="settings_buffer_stable">1000 ms · 更穩定</string>
     <string name="settings_audio_output">音訊輸出</string>
-    <string name="settings_audio_output_description">即時切換。瀏覽器未就緒或離線時回退 Android；瀏覽器可能需要點選頁面才能播放聲音。</string>
+    <string name="settings_audio_output_description">支援此功能的輸入來源立即套用。瀏覽器播放可能需要點擊頁面授權；備援方式取決於輸入來源。</string>
     <string name="settings_microphone">麥克風來源</string>
-    <string name="settings_microphone_description">修改後重新連線。瀏覽器麥克風需要可信 HTTPS 和授權，未就緒時回退 Android；禁用會停止上傳並取消麥克風能力宣告。</string>
-    <string name="settings_appearance">CarPlay 晝夜模式</string>
-    <string name="settings_appearance_description">即時傳送給 iPhone；跟隨 Android 時使用此服務裝置的系統晝夜模式。</string>
+    <string name="settings_microphone_description">立即更新麥克風路由；CarPlay 會重新連線，其他輸入來源可能需要重新連線以協商麥克風能力。瀏覽器麥克風需要可信 HTTPS 和授權。</string>
+    <string name="settings_appearance">投影晝夜模式</string>
+    <string name="settings_appearance_description">立即傳送給支援晝夜模式的輸入來源；跟隨 Android 時使用此裝置的系統晝夜模式。</string>
     <string name="settings_display_size">CarPlay 顯示尺寸</string>
     <string name="settings_display_size_description">調整 CarPlay 圖示和文字大小，套用後會重新連線。</string>
     <string name="settings_legacy_safe_area">保留已有安全區域</string>
@@ -66,7 +63,7 @@
     <string name="settings_safe_area">畫面安全區域</string>
     <string name="settings_safe_area_description">為被車機控制項遮擋的邊緣設定留白，按畫面比例適配解析度。儲存後重新連線，讓 iPhone 在安全區域內佈局；觸控座標仍覆蓋完整畫面。</string>
     <string name="settings_adaptive_size">自適應瀏覽器尺寸</string>
-    <string name="settings_adaptive_size_description">按車機瀏覽器的實際畫面比例協商 CarPlay 解析度；瀏覽器尺寸變化時會重新連線。</string>
+    <string name="settings_adaptive_size_description">立即向支援尺寸協商的輸入來源提供瀏覽器畫面尺寸；輸入來源可能調整畫面或要求重新連線。</string>
     <string name="settings_resolution">解析度</string>
     <string name="settings_original_resolution">原始解析度</string>
     <string name="settings_resolution_lower" formatted="false">80% · 降低負載</string>
@@ -75,13 +72,13 @@
     <string name="settings_fps_30">30 fps · 較低負載</string>
     <string name="settings_fps_60">60 fps · 更流暢</string>
     <string name="settings_stream">串流技術</string>
-    <string name="settings_stream_description">WebRTC 支援 H.264 / HEVC 直通，瀏覽器不支援時自動回退圖片串流（約 15 fps）。追求 60 fps 請將協商影格率設為 60；實際影格率以網頁顯示為準。</string>
+    <string name="settings_stream_description">WebRTC 可直通受支援的影片編碼，必要時改用圖片串流。重新連線後套用；已連線的 CarPlay 會自動重新連線。</string>
     <string name="settings_recovery">WebRTC 卡頓容忍時間</string>
     <string name="settings_recovery_description">短暫斷流時保留最後一個影格並等待恢復，持續異常超過所選時間才回退 JPEG。不增加影片緩衝；不支援的編碼或徹底失敗的連線仍立即回退。下次瀏覽器連線生效。</string>
     <string name="settings_hevc">允許 iPhone 使用 HEVC</string>
     <string name="settings_hevc_description">下次連線生效。需要瀏覽器支援 HEVC / WebRTC，否則回退 JPEG；關閉時使用 H.264。</string>
     <string name="settings_right_hand">右舵佈局</string>
-    <string name="settings_right_hand_description">將 CarPlay 控制項移到右側。</string>
+    <string name="settings_right_hand_description">將 CarPlay 控制項移到右側，下次連線 CarPlay 生效。</string>
     <string name="settings_safe_area_preview">畫面安全區域預覽</string>
     <string name="settings_safe_area_hint" formatted="false">拖曳邊界或輸入百分比。每邊 0–40%，0 表示不留白。儲存後生效，已連線的 CarPlay 將重新連線。</string>
     <string name="settings_margin_top">上邊留白</string>
@@ -110,7 +107,7 @@
     <string name="settings_navigation">導航輸出</string>
     <string name="settings_navigation_manufacturer">適用於相容的 %1$s 裝置。</string>
     <string name="settings_navigation_output">抬頭顯示與儀表導航</string>
-    <string name="settings_navigation_description">顯示導航箭頭、距離與路名，支援情況取決於車型。</string>
+    <string name="settings_navigation_description">立即生效。在相容車型上顯示導航箭頭、距離與路名。</string>
     <string name="settings_web_listeners">Web 監聽</string>
     <string name="settings_http_port">HTTP 埠</string>
     <string name="settings_https_port">Web HTTPS 埠</string>
@@ -172,7 +169,7 @@
     <string name="settings_import_files_title">選擇兩份匹配的資源</string>
     <string name="settings_import_files_message">先選擇 identity.pk8（PKCS#8 私密金鑰），再選擇 certificate.p7b（P-256 憑證）。兩份檔案必須來自同一套資源；取消或校驗失敗不會替換原有資源。</string>
     <string name="settings_permissions_help">權限與連線幫助</string>
-    <string name="settings_permissions_description">附近裝置權限用於連線 iPhone，麥克風用於 Siri 和通話。舊版 Android 的無線連線還需要定位權限，USB 模式可能請求本機 VPN 授權。</string>
+    <string name="settings_permissions_description">所需權限取決於輸入來源和啟用的功能，請在相應連線流程中依需求授予附近裝置、麥克風或定位權限。</string>
     <string name="settings_fingerprint">瀏覽器 HTTPS 憑證</string>
     <string name="settings_fingerprint_description">檢視本裝置憑證指紋</string>
     <string name="settings_app_permissions">應用程式權限</string>
@@ -231,4 +228,29 @@
     <string name="plugin_settings_edit">修改</string>
     <string name="plugin_settings_reconnect">下次連線時生效</string>
     <string name="plugin_settings_save">儲存</string>
+    <string name="settings_input_source">輸入來源設定</string>
+    <string name="settings_input_source_summary">設定目前選擇的輸入來源</string>
+    <string name="settings_source_label">輸入來源</string>
+    <string name="settings_back_source">返回 CarPlay 設定</string>
+    <string name="settings_carplay_display">顯示與佈局</string>
+    <string name="settings_carplay_display_summary">顯示尺寸、安全區域、解析度、影格率、編碼與左右駕</string>
+    <string name="settings_carplay_summary">連線、顯示與車輛設定</string>
+    <string name="settings_carplay_scope">這些設定僅影響 CarPlay。共用的畫面與音訊選項位於設定首頁。</string>
+    <string name="settings_application">應用程式與啟動</string>
+    <string name="settings_application_summary">裝置啟動後開啟 WheelPlay</string>
+    <string name="settings_source_no_options">此輸入來源暫無可設定項目。</string>
+    <string name="settings_other_source_running">目前正在執行：%1$s。切換所選輸入來源不會停止或建立連線。</string>
+    <string name="settings_shared_scope">共用偏好，適用於支援這些功能的輸入來源；實際支援情況取決於輸入來源。</string>
+    <string name="settings_active_source">目前工作階段：%1$s</string>
+    <string name="settings_no_active_source">目前沒有已連線的輸入來源。</string>
+    <string name="settings_audio_unsupported">目前輸入來源不提供音訊播放。</string>
+    <string name="settings_audio_source_managed">音訊輸出由目前輸入來源管理。</string>
+    <string name="settings_audio_browser_waiting">瀏覽器音訊尚未就緒，備援方式取決於輸入來源。</string>
+    <string name="settings_microphone_unsupported">目前輸入來源不提供麥克風輸入。</string>
+    <string name="settings_microphone_source_managed">麥克風輸入由目前輸入來源管理。</string>
+    <string name="settings_microphone_browser_waiting">瀏覽器麥克風尚未就緒，備援方式取決於輸入來源。</string>
+    <string name="settings_audio_buffer_description">立即更新瀏覽器音訊緩衝；已連線的 CarPlay 會重新連線。</string>
+    <string name="settings_carplay_resolution_effect">修改協商解析度後會重新連線 CarPlay。</string>
+    <string name="settings_carplay_fps_effect">修改協商影格率後會重新連線 CarPlay，實際影格率取決於輸入畫面與瀏覽器。</string>
+    <string name="settings_network_description">切換連線網路會重新連線目前的 CarPlay 工作階段。</string>
 </resources>
