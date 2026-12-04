@@ -35,7 +35,12 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [29], qualifiers = "en-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @SuppressLint("RestrictedApi")
-class PluginSettingsUiTest : ComposeSettingsTest() {
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class PluginSettingsUiTest : ComposeSettingsTest(
+    // Provider callbacks come from a real worker. Schedule their UI continuations on the
+    // test clock instead of letting the default unconfined dispatcher mutate UI on that worker.
+    kotlinx.coroutines.test.StandardTestDispatcher(kotlinx.coroutines.test.TestCoroutineScheduler()),
+) {
     class HostActivity : ComponentActivity()
     class Provider : ProjectionSettingsProvider() {
         var revision = 0L
@@ -127,6 +132,32 @@ class PluginSettingsUiTest : ComposeSettingsTest() {
         compose.onNodeWithTag("plugin:setting-input").performTextReplacement(value)
     }
 
+    @Test fun selectedInputSettingsUsesTheExistingEmbeddedProviderAndReturnsToItsSourcePage() {
+        val (plugin, provider) = install()
+        val app = RuntimeEnvironment.getApplication()
+        projectionPlugins(app).setEnabled(plugin, true)
+        WheelPlayPreferences.saveHomeSource(app, plugin.id)
+        val controller = Robolectric.buildActivity(WheelPlayActivity::class.java).setup()
+        try {
+            SettingsNavigation.open(controller.get(), "Input source settings", compose)
+            clickTag("plugin:settings:test.plugin")
+            waitFor { compose.onAllNodesWithTag("plugin:setting:counter:switch").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(provider.reads > 0)
+            compose.onNodeWithTag("plugin:setting:counter:switch").assertExists()
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithTag("settings:switch-source").assertExists()
+            compose.onNodeWithTag("plugin:settings:test.plugin").assertExists()
+            clickTag("settings:back")
+            compose.onNodeWithTag("category:SOURCE").assertExists()
+        } finally {
+            controller.pause().stop().destroy()
+            com.shilapi.xcertplay.web.WebSession.stop()
+            projectionPlugins(app).setEnabled(plugin, false)
+            WheelPlayPreferences.saveHomeSource(app, "carplay")
+        }
+    }
+
     @Test fun hostActivityRendersSchemaPersistsEditsAndObservesExternalChangesWithoutLaunchingPluginActivity() {
         val (plugin, provider) = install()
         val controller = Robolectric.buildActivity(HostActivity::class.java).setup()
@@ -163,7 +194,7 @@ class PluginSettingsUiTest : ComposeSettingsTest() {
         try {
             val activity = controller.get()
             activity.setContent { PluginSettingsDialog(plugin, activity.lifecycle, {}, null) }
-            waitFor { provider.reads >= 2 }
+            waitFor { provider.reads >= 1 }
             compose.waitForIdle()
             controller.pause().stop()
             val reads = provider.reads

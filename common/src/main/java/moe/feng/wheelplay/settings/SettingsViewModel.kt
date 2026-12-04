@@ -15,6 +15,7 @@ import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import moe.feng.wheelplay.*
+import com.shilapi.xcertplay.projection.ProjectionSourceIds
 
 internal sealed interface SettingsEffect {
     data object None : SettingsEffect
@@ -40,22 +41,61 @@ internal class SettingsViewModel(
                     category =
                         savedState.get<String>("settingsCategory")?.let { name ->
                             SettingsCategory.entries.firstOrNull { it.name == name }
-                        }
+                        },
+                    sourceId = savedState.get<String>("settingsSource"),
+                    selectedSourceId = WheelPlayPreferences.homeSource(app),
                 )
             )
         )
     val state = mutableState.asStateFlow()
 
     fun open(category: SettingsCategory?) {
-        savedState["settingsCategory"] = category?.name
-        mutableState.value = mutableState.value.copy(category = category)
+        val sourceId = when {
+            category?.carPlayOnly == true -> ProjectionSourceIds.CARPLAY
+            category == SettingsCategory.SOURCE -> state.value.selectedSourceId
+            else -> null
+        }
+        openRoute(category, sourceId)
     }
 
-    fun scrollPosition(category: SettingsCategory?) =
-        savedState.get<Int>("scroll:${category?.name ?: "index"}") ?: 0
+    private fun openRoute(category: SettingsCategory?, sourceId: String?) {
+        savedState["settingsCategory"] = category?.name
+        if (sourceId == null) savedState.remove<String>("settingsSource")
+        else savedState["settingsSource"] = sourceId
+        mutableState.value = mutableState.value.copy(category = category, sourceId = sourceId)
+    }
+
+    fun back() {
+        if (state.value.category?.carPlayOnly == true)
+            openRoute(SettingsCategory.SOURCE, ProjectionSourceIds.CARPLAY)
+        else open(null)
+    }
+
+    /** Refresh source selection without turning an explicit CarPlay import into another source. */
+    fun updateSources(sources: List<SettingsInputSource>, selectedId: String,
+        activeId: String?, activeName: String?, fallback: String?) {
+        val previous = state.value
+        mutableState.value = previous.copy(sources = sources, selectedSourceId = selectedId,
+            activeSourceId = activeId, activeSourceName = activeName, sourceFallback = fallback)
+        if (previous.category == SettingsCategory.SOURCE || previous.category?.carPlayOnly == true) {
+            val routeSourceId = previous.sourceId ?: if (previous.category?.carPlayOnly == true)
+                ProjectionSourceIds.CARPLAY else selectedId
+            if (previous.selectedSourceId != selectedId || sources.none { it.id == routeSourceId })
+                openRoute(SettingsCategory.SOURCE, selectedId)
+            else if (previous.sourceId == null) openRoute(previous.category, routeSourceId)
+        }
+    }
+
+    fun scrollPosition(routeKey: String) = savedState.get<Int>("scroll:$routeKey") ?: 0
+
+    fun scrollPosition(category: SettingsCategory?) = scrollPosition(SettingsState.routeKey(category, state.value.sourceId))
+
+    fun rememberScroll(routeKey: String, position: Int) {
+        savedState["scroll:$routeKey"] = position
+    }
 
     fun rememberScroll(category: SettingsCategory?, position: Int) {
-        savedState["scroll:${category?.name ?: "index"}"] = position
+        rememberScroll(SettingsState.routeKey(category, state.value.sourceId), position)
     }
 
     fun reload() {

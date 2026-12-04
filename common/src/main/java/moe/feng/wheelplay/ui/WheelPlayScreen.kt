@@ -27,6 +27,7 @@ import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.shared.R as UiR
 import moe.feng.wheelplay.settings.*
 import moe.feng.wheelplay.ui.theme.WheelPlayTheme
+import com.shilapi.xcertplay.projection.ProjectionSourceIds
 
 internal typealias UiDispatch = (UiAction, String?) -> Unit
 
@@ -58,7 +59,8 @@ internal fun WheelPlayScreen(
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 savedPages.SaveableStateProvider(page) {
-                    if (page == "settings") SettingsRoute(settings, settingsActions, dialogs, showDialogs = false) {}
+                    if (page == "settings") SettingsRoute(settings, settingsActions, dialogs, showDialogs = false,
+                        sourceContent = { id -> SourceSettingsContent(id, mode, state.sources, dispatch) }) {}
                     else PageContent(page) {
                         when (page) {
                             "service" -> HomeScreen(state.home, dispatch)
@@ -211,6 +213,11 @@ private fun Action(label: String, action: UiAction, dispatch: UiDispatch, argume
         Text(page.name(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
     }
     if (page != SourcePage.CARPLAY) SessionSummary(page, state, dispatch)
+    SourceContent(page, mode, state, dispatch)
+}
+
+/** Shared configuration content; the caller owns the title, return route and scroll position. */
+@Composable private fun SourceContent(page: SourcePage, mode: AaConnection, state: SourcesUi, dispatch: UiDispatch) {
     when (page) {
         SourcePage.CARPLAY -> CarPlayScreen(state, dispatch)
         SourcePage.ANDROID_AUTO -> AndroidAutoScreen(mode, dispatch)
@@ -238,6 +245,23 @@ private fun Action(label: String, action: UiAction, dispatch: UiDispatch, argume
             Action(stringResource(UiR.string.projection_choose_demo), UiAction.DEMO, dispatch)
         }
     }
+}
+
+@Composable private fun SourceSettingsContent(id: String, mode: AaConnection, state: SourcesUi, dispatch: UiDispatch) {
+    if (id.startsWith(ProjectionSourceIds.PLUGIN_PREFIX)) {
+        val plugin = state.plugins.find { it.id == id }
+        if (plugin == null) Description(stringResource(UiR.string.plugin_unavailable))
+        else {
+            plugin.problem?.let { Description(it) }
+            plugin.failure?.let { Description(it) }
+            if (plugin.hasSettings) Action(stringResource(UiR.string.plugin_settings), UiAction.PLUGIN_SETTINGS,
+                dispatch, plugin.id, tag = "plugin:settings:${plugin.packageName}")
+            else Description(stringResource(R.string.settings_source_no_options))
+        }
+        return
+    }
+    val page = SourcePage.entries.find { it.group == id } ?: return
+    SourceContent(page, mode, state, dispatch)
 }
 
 @Composable private fun CarPlayScreen(state: SourcesUi, dispatch: UiDispatch) {
