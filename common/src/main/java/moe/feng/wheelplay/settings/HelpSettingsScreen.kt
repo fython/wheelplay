@@ -21,12 +21,6 @@ internal fun HelpSettingsScreen(state: SettingsState, actions: SettingsActions) 
         SettingsButton(R.string.settings_app_permissions) {
             actions.command(SettingsCommand.APP_PERMISSIONS)
         }
-        SettingsButton(R.string.settings_bluetooth_settings) {
-            actions.command(SettingsCommand.BLUETOOTH_SETTINGS)
-        }
-        SettingsButton(R.string.settings_wireless_help) {
-            actions.command(SettingsCommand.WIRELESS_HELP)
-        }
     }
     SettingsGroup(R.string.settings_about_diagnostics) {
         Text(
@@ -46,6 +40,11 @@ internal fun HelpSettingsScreen(state: SettingsState, actions: SettingsActions) 
         SettingsDescription(R.string.settings_licenses)
     }
     SettingsGroup(R.string.settings_open_source) {
+        SettingsRow(settingsString(R.string.settings_upstream_title),
+            "github.com/shihabal3amri/DiPlay", "settings:upstream") {
+            actions.command(SettingsCommand.UPSTREAM_PROJECT)
+        }
+        SettingsDescription(R.string.settings_upstream_description)
         SettingsRow(
             settingsString(R.string.settings_source),
             "github.com/fython/wheelplay",

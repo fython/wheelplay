@@ -26,7 +26,7 @@ class SafeAreaEditorTest : ComposeSettingsTest() {
         get() = RuntimeEnvironment.getApplication()
 
     private fun open(activity: WheelPlayActivity) {
-        SettingsNavigation.open(activity, "画面与串流", compose)
+        SettingsNavigation.open(activity, "显示与布局", compose)
         clickTag("settings:safe-area")
     }
 

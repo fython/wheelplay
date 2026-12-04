@@ -15,10 +15,13 @@ internal object SettingsNavigation {
     fun open(activity: WheelPlayActivity, category: String, compose: ComposeTestRule) {
         compose.onNodeWithTag("nav:settings").performClick()
         compose.waitForIdle()
-        if (compose.onAllNodesWithTag("settings:back").fetchSemanticsNodes().isNotEmpty()) {
+        while (compose.onAllNodesWithTag("settings:back").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithTag("settings:back").performClick()
         }
         val selected = SettingsCategory.entries.single { activity.getString(it.title) == category }
+        if (selected.carPlayOnly) {
+            compose.onNodeWithTag("category:SOURCE").performScrollTo().performClick()
+        }
         compose.onNodeWithTag("category:${selected.name}").performScrollTo().performClick()
     }
 }

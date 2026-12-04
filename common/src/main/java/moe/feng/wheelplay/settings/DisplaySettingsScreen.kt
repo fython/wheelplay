@@ -13,11 +13,7 @@ import moe.feng.wheelplay.*
 
 @Composable
 internal fun DisplaySettingsScreen(state: SettingsState, actions: SettingsActions) {
-    var editMargins by rememberSaveable { mutableStateOf(false) }
-    var editWidth by rememberSaveable { mutableIntStateOf(1280) }
-    var editHeight by rememberSaveable { mutableIntStateOf(720) }
-    var editInitial by rememberSaveable { mutableStateOf(CarPlaySafeMargins().encode()) }
-    var editLegacy by rememberSaveable { mutableStateOf(false) }
+    SettingsDescription(R.string.settings_shared_scope)
     SettingsChoice(
         state,
         actions,
@@ -26,6 +22,54 @@ internal fun DisplaySettingsScreen(state: SettingsState, actions: SettingsAction
         CarPlayAppearance.entries.map { settingsString(it.labelRes) },
     )
     SettingsDescription(R.string.settings_appearance_description)
+    SettingsToggle(
+        state,
+        actions,
+        ToggleSetting.ADAPTIVE_SIZE,
+        R.string.settings_adaptive_size,
+        R.string.settings_adaptive_size_description,
+    )
+    SettingsChoice(
+        state,
+        actions,
+        ChoiceSetting.STREAM,
+        R.string.settings_stream,
+        StreamTechnology.entries.map { settingsString(it.labelRes) },
+    )
+    SettingsDescription(R.string.settings_stream_description)
+    SettingsChoice(
+        state,
+        actions,
+        ChoiceSetting.IMAGE_FORMAT,
+        R.string.settings_image_format,
+        listOf("JPEG", "WebP"),
+    )
+    SettingsDescription(R.string.settings_image_format_description)
+    SettingsTextPreference(
+        actions,
+        TextSetting.IMAGE_QUALITY,
+        R.string.settings_image_quality,
+        state.imageQuality.toString(),
+        numeric = true,
+    )
+    SettingsDescription(R.string.settings_image_quality_description)
+    SettingsChoice(
+        state,
+        actions,
+        ChoiceSetting.RECOVERY,
+        R.string.settings_recovery,
+        RtcRecoveryPolicy.entries.map { settingsString(it.labelRes) },
+    )
+    SettingsDescription(R.string.settings_recovery_description)
+}
+
+@Composable
+internal fun CarPlayDisplaySettingsScreen(state: SettingsState, actions: SettingsActions) {
+    var editMargins by rememberSaveable { mutableStateOf(false) }
+    var editWidth by rememberSaveable { mutableIntStateOf(1280) }
+    var editHeight by rememberSaveable { mutableIntStateOf(720) }
+    var editInitial by rememberSaveable { mutableStateOf(CarPlaySafeMargins().encode()) }
+    var editLegacy by rememberSaveable { mutableStateOf(false) }
     SettingsChoice(
         state,
         actions,
@@ -64,13 +108,6 @@ internal fun DisplaySettingsScreen(state: SettingsState, actions: SettingsAction
         style = MaterialTheme.typography.bodySmall,
     )
     SettingsDescription(R.string.settings_safe_area_description)
-    SettingsToggle(
-        state,
-        actions,
-        ToggleSetting.ADAPTIVE_SIZE,
-        R.string.settings_adaptive_size,
-        R.string.settings_adaptive_size_description,
-    )
     SettingsChoice(
         state,
         actions,
@@ -82,6 +119,7 @@ internal fun DisplaySettingsScreen(state: SettingsState, actions: SettingsAction
             settingsString(R.string.settings_resolution_lowest),
         ),
     )
+    SettingsDescription(R.string.settings_carplay_resolution_effect)
     SettingsChoice(
         state,
         actions,
@@ -89,38 +127,7 @@ internal fun DisplaySettingsScreen(state: SettingsState, actions: SettingsAction
         R.string.settings_fps,
         listOf(settingsString(R.string.settings_fps_30), settingsString(R.string.settings_fps_60)),
     )
-    SettingsChoice(
-        state,
-        actions,
-        ChoiceSetting.STREAM,
-        R.string.settings_stream,
-        StreamTechnology.entries.map { settingsString(it.labelRes) },
-    )
-    SettingsDescription(R.string.settings_stream_description)
-    SettingsChoice(
-        state,
-        actions,
-        ChoiceSetting.IMAGE_FORMAT,
-        R.string.settings_image_format,
-        listOf("JPEG", "WebP"),
-    )
-    SettingsDescription(R.string.settings_image_format_description)
-    SettingsTextPreference(
-        actions,
-        TextSetting.IMAGE_QUALITY,
-        R.string.settings_image_quality,
-        state.imageQuality.toString(),
-        numeric = true,
-    )
-    SettingsDescription(R.string.settings_image_quality_description)
-    SettingsChoice(
-        state,
-        actions,
-        ChoiceSetting.RECOVERY,
-        R.string.settings_recovery,
-        RtcRecoveryPolicy.entries.map { settingsString(it.labelRes) },
-    )
-    SettingsDescription(R.string.settings_recovery_description)
+    SettingsDescription(R.string.settings_carplay_fps_effect)
     SettingsToggle(
         state,
         actions,

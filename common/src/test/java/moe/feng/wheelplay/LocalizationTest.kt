@@ -119,7 +119,7 @@ class LocalizationTest : ComposeSettingsTest() {
             compose.waitForIdle()
             // Initial authentication setup may open its category; return using its stable semantic
             // ID.
-            if (compose.onAllNodesWithTag("settings:back").fetchSemanticsNodes().isNotEmpty())
+            while (compose.onAllNodesWithTag("settings:back").fetchSemanticsNodes().isNotEmpty())
                 clickTag("settings:back")
             compose.onNode(hasText(expectedTitle) and !hasTestTag("nav:settings")).assertExists()
             clickTag("category:AUDIO")

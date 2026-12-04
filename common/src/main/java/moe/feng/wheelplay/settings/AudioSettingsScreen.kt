@@ -9,6 +9,8 @@ import com.shilapi.xcertplay.host.R
 
 @Composable
 internal fun AudioSettingsScreen(state: SettingsState, actions: SettingsActions) {
+    SettingsDescription(R.string.settings_shared_scope)
+    state.activeSourceName?.let { SettingsDescription(R.string.settings_active_source, it) }
     SettingsChoice(
         state,
         actions,
@@ -20,6 +22,7 @@ internal fun AudioSettingsScreen(state: SettingsState, actions: SettingsActions)
             settingsString(R.string.settings_buffer_stable),
         ),
     )
+    SettingsDescription(R.string.settings_audio_buffer_description)
     SettingsChoice(
         state,
         actions,

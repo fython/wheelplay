@@ -22,7 +22,7 @@ class LocationSourceSettingsTest : ComposeSettingsTest() {
         val controller = Robolectric.buildActivity(WheelPlayActivity::class.java).setup()
         try {
             val activity = controller.get()
-            SettingsNavigation.open(activity, "车厂与定位", compose)
+            SettingsNavigation.open(activity, "车辆与定位", compose)
             block(activity)
             assertNull(shadowOf(activity).nextStartedActivity)
             assertNull(shadowOf(activity).lastRequestedPermission)
