@@ -50,8 +50,8 @@ class DesktopTouchFrame internal constructor(
             override fun newArray(size: Int) = arrayOfNulls<DesktopTouchFrame>(size)
         }
 
-        internal fun from(contacts: List<ProjectionContact>, inputEpoch: Int = 0) = DesktopTouchFrame(
-            layout = DesktopProtocol.LAYOUT,
+        internal fun from(contacts: List<ProjectionContact>, inputEpoch: Int = 0, layout: Int = DesktopProtocol.LAYOUT) = DesktopTouchFrame(
+            layout = layout,
             inputEpoch = inputEpoch,
             ids = IntArray(contacts.size) { contacts[it].id },
             xs = FloatArray(contacts.size) { contacts[it].x.toFloat() },

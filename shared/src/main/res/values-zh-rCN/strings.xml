@@ -517,8 +517,8 @@
     <string name="desktop_no_apps">未找到可启动的应用。</string>
     <string name="desktop_start">启动虚拟桌面</string>
     <string name="desktop_preparing">正在准备虚拟桌面 · 等待首帧</string>
-    <string name="desktop_waiting_browser">已收到虚拟屏画面 · 等待浏览器图像输出</string>
-    <string name="desktop_connected">浏览器图像输出已就绪 · 实验性 · 助手 UID %1$d</string>
+    <string name="desktop_waiting_browser">已收到虚拟屏画面 · 等待浏览器显示</string>
+    <string name="desktop_connected">浏览器画面已就绪 · 实验性 · 助手 UID %1$d</string>
     <string name="desktop_stopping">正在释放虚拟桌面…</string>
     <string name="desktop_bind_timeout">Shizuku 助手启动超时，请检查授权和厂商后台限制。</string>
     <string name="desktop_disconnected">Shizuku 或虚拟桌面助手已断开，请恢复 Shizuku 后重新连接。</string>
@@ -641,4 +641,9 @@
     <string name="web_resize_later">稍后</string>
     <string name="web_resize_reconnect">重新连接</string>
     <string name="web_resize_review">应用新窗口尺寸</string>
+    <string name="desktop_resizing">正在调整虚拟桌面尺寸…</string>
+    <string name="desktop_connected_size">浏览器画面已就绪 · %2$d × %3$d / %4$d dpi · 助手 UID %1$d</string>
+    <string name="desktop_resize_failed">调整尺寸失败，保持 %1$d × %2$d。改变浏览器尺寸可重试。</string>
+    <string name="desktop_app_switching">正在切换投屏应用…</string>
+    <string name="web_desktop_idle">选择应用继续</string>
 </resources>

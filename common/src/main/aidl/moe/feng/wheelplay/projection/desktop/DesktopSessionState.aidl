@@ -11,6 +11,7 @@ parcelable DesktopSessionState {
     int phase = 0;
     long enabledFeatures = 0;
     int inputEpoch = 0;
+    boolean desktopIdle = false;
     @nullable DesktopDisplayInfo display;
     @nullable DesktopStatus failure;
 }

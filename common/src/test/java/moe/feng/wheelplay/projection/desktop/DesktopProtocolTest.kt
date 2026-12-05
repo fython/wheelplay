@@ -12,6 +12,48 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class DesktopProtocolTest {
+    @Test fun systemDecorationsRequireTrustedDisplayAndAreUnavailableOnLegacyPath() {
+        for (sdk in listOf(29, 32, 33, 34, 37)) {
+            val plain = DesktopDisplayFlags.create(sdk, false)
+            assertEquals(0, plain and (1 shl 9))
+            val info = DesktopNegotiation.negotiate(DesktopProtocol.VERSION, DesktopFeatures.HOST_SUPPORTED, 2000,
+                available = DesktopFeatures.availableOn(sdk))
+            info.validate()
+            if (sdk < 33) {
+                assertEquals(0L, info.enabledFeatures and DesktopFeatures.SYSTEM_DECORATIONS)
+                assertEquals(DesktopErrorCode.UNSUPPORTED_CAPABILITY, assertThrows(DesktopException::class.java) {
+                    DesktopDisplayFlags.create(sdk, true)
+                }.category)
+            } else {
+                assertTrue(info.enabledFeatures and DesktopFeatures.SYSTEM_DECORATIONS != 0L)
+                val decorated = DesktopDisplayFlags.create(sdk, true)
+                assertTrue(decorated and (1 shl 9) != 0) // System decor must always have a trusted display.
+                assertTrue(decorated and (1 shl 10) != 0)
+                assertEquals(0, decorated and (android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR or
+                    android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_SECURE))
+            }
+        }
+    }
+    @Test fun v11RequiresMatchingHelperAndNegotiatesResizeAsOptional() {
+        assertEquals(11, DesktopProtocol.VERSION)
+        assertEquals(DesktopErrorCode.PROTOCOL_MISMATCH, assertThrows(DesktopException::class.java) {
+            DesktopNegotiation.negotiate(9, DesktopFeatures.HOST_SUPPORTED, 2000)
+        }.category)
+        val info = DesktopNegotiation.negotiate(11, DesktopFeatures.HOST_SUPPORTED, 2000)
+        assertTrue(info.enabledFeatures and DesktopFeatures.RESIZE_DISPLAY != 0L)
+        val fixed = DesktopNegotiation.negotiate(11, DesktopFeatures.HOST_SUPPORTED, 2000,
+            available = DesktopFeatures.REQUIRED)
+        fixed.validate()
+        assertEquals(0L, fixed.enabledFeatures and DesktopFeatures.RESIZE_DISPLAY)
+    }
+    @Test fun idleDesktopStateSurvivesBinderRoundTripWithoutChangingRunningPhase() {
+        val state = DesktopSessionState().apply { phase = DesktopSessionState.RUNNING; desktopIdle = true; inputEpoch = 7 }
+        val decoded = parcelRoundTrip(state, DesktopSessionState.CREATOR)
+        assertEquals(state, decoded)
+        assertTrue(decoded.desktopIdle)
+        assertEquals(DesktopSessionState.RUNNING, decoded.phase)
+    }
+
     @Test fun structuredResultsPreserveNestedStatusAndNullableHandshakeInfo() {
         val serviceInfo = DesktopNegotiation.negotiate(version = DesktopProtocol.VERSION, requested = DesktopFeatures.HOST_SUPPORTED, helperUid = 2000)
         val success = DesktopHandshakeResult().apply { status = DesktopStatus.OK; info = serviceInfo }

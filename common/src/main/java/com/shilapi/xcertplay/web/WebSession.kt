@@ -65,6 +65,9 @@ internal object WebSession {
     @Synchronized fun mediaMatches(sessionId: Long, epoch: Long): Boolean =
         !mediaEnded && videoActive && sessionId == mediaSessionId && epoch == generation
 
+    @Synchronized fun legacyTouch(client: Any, contacts: List<ProjectionContact>, at: Long): Boolean =
+        inputSession?.requiresVersionedInput != true && touch.touch(client, contacts, at)
+
     /** Keep version validation and delivery in the same configuration critical section. */
     @Synchronized fun mediaTouch(client: Any, sessionId: Long, epoch: Long,
         contacts: List<ProjectionContact>, at: Long): Boolean {
@@ -151,9 +154,19 @@ internal object WebSession {
     var adaptiveBrowserSize = true
         private set
 
-    @Volatile private var browserViewport: Pair<Int, Int>? = null
-    val currentBrowserViewport: Pair<Int, Int>?
+    data class BrowserViewport(val width: Int, val height: Int, val scale: Double = 1.0)
+    @Volatile private var browserViewport: BrowserViewport? = null
+    val currentBrowserDisplay: BrowserViewport?
         get() = browserViewport
+    val currentBrowserViewport: Pair<Int, Int>?
+        get() = browserViewport?.let { it.width to it.height }
+    private val browserDisplayObservers = java.util.concurrent.CopyOnWriteArrayList<(BrowserViewport?) -> Unit>()
+
+    fun subscribeBrowserDisplay(listener: (BrowserViewport?) -> Unit): AutoCloseable {
+        browserDisplayObservers.add(listener)
+        listener(if (adaptiveBrowserSize) browserViewport else null)
+        return AutoCloseable { browserDisplayObservers.remove(listener) }
+    }
 
     private val browserViewportObservers = java.util.concurrent.CopyOnWriteArrayList<(Int?, Int?) -> Unit>()
     @Volatile private var browserViewportListener: ((Int?, Int?) -> Unit)? = null
@@ -260,6 +273,14 @@ internal object WebSession {
     }
 
     val sourceControl = BrowserSourceControl(projectionSessions)
+    val desktopControl = BrowserDesktopControl(projectionSessions)
+
+    fun requestDesktopAction(action: String, generation: Long, component: String?, authorized: () -> Boolean,
+        reply: (org.json.JSONObject) -> Unit) {
+        mainHandler.post {
+            if (authorized()) desktopControl.execute(action, generation, component, reply)
+        }
+    }
 
     private var browserDevices: RememberedBrowsers? = null
     private var browserDevicesContext: Context? = null
@@ -742,25 +763,27 @@ internal object WebSession {
     fun setAdaptiveBrowserSize(enabled: Boolean) {
         adaptiveBrowserSize = enabled
         val size = if (enabled) browserViewport else null
-        browserViewportListener?.invoke(size?.first, size?.second)
-        browserViewportObservers.forEach { it(size?.first, size?.second) }
+        browserViewportListener?.invoke(size?.width, size?.height)
+        browserViewportObservers.forEach { it(size?.width, size?.height) }
+        browserDisplayObservers.forEach { it(size) }
     }
 
     /** Independent subscribers do not replace the built-in CarPlay viewport listener. */
     fun subscribeBrowserViewport(listener: (Int?, Int?) -> Unit): AutoCloseable {
         browserViewportObservers.add(listener)
         val size = if (adaptiveBrowserSize) browserViewport else null
-        listener(size?.first, size?.second)
+        listener(size?.width, size?.height)
         return AutoCloseable { browserViewportObservers.remove(listener) }
     }
 
     fun setBrowserViewportListener(listener: ((Int?, Int?) -> Unit)?) {
         browserViewportListener = listener
         val size = if (adaptiveBrowserSize) browserViewport else null
-        listener?.invoke(size?.first, size?.second)
+        listener?.invoke(size?.width, size?.height)
     }
 
-    fun reportBrowserViewport(width: Int, height: Int): Boolean {
+    fun reportBrowserViewport(width: Int, height: Int, scale: Double = 1.0): Boolean {
+        if (!scale.isFinite() || scale <= 0) return false
         if (
             width !in MIN_VIEWPORT_PIXELS..MAX_VIEWPORT_PIXELS ||
                 height !in MIN_VIEWPORT_PIXELS..MAX_VIEWPORT_PIXELS
@@ -768,11 +791,12 @@ internal object WebSession {
             return false
         val ratio = width.toDouble() / height
         if (ratio !in MIN_VIEWPORT_ASPECT..MAX_VIEWPORT_ASPECT) return false
-        val size = width to height
+        val size = BrowserViewport(width, height, scale)
         browserViewport = size
         if (adaptiveBrowserSize) {
             browserViewportListener?.invoke(width, height)
             browserViewportObservers.forEach { it(width, height) }
+            browserDisplayObservers.forEach { it(size) }
         }
         return true
     }
@@ -892,6 +916,6 @@ internal object WebSession {
 
     private const val MIN_VIEWPORT_PIXELS = 320
     private const val MAX_VIEWPORT_PIXELS = 8192
-    private const val MIN_VIEWPORT_ASPECT = 0.5
+    private const val MIN_VIEWPORT_ASPECT = 0.25
     private const val MAX_VIEWPORT_ASPECT = 4.0
 }

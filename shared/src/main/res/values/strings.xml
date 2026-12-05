@@ -517,8 +517,8 @@
     <string name="desktop_no_apps">No launchable apps are available.</string>
     <string name="desktop_start">Start virtual desktop</string>
     <string name="desktop_preparing">Preparing virtual desktop · waiting for its first frame</string>
-    <string name="desktop_waiting_browser">Display frame received · waiting for browser image output</string>
-    <string name="desktop_connected">Browser image output active · experimental · helper UID %1$d</string>
+    <string name="desktop_waiting_browser">Display frame received · waiting for browser display</string>
+    <string name="desktop_connected">Browser display active · experimental · helper UID %1$d</string>
     <string name="desktop_stopping">Releasing virtual desktop…</string>
     <string name="desktop_bind_timeout">Shizuku helper timed out. Check authorization and manufacturer background restrictions.</string>
     <string name="desktop_disconnected">Shizuku or the desktop helper disconnected. Restart Shizuku and reconnect.</string>
@@ -641,4 +641,9 @@
     <string name="web_resize_later">Later</string>
     <string name="web_resize_reconnect">Reconnect</string>
     <string name="web_resize_review">Apply new window size</string>
+    <string name="desktop_resizing">Resizing virtual desktop…</string>
+    <string name="desktop_connected_size">Browser display active · %2$d × %3$d / %4$d dpi · helper UID %1$d</string>
+    <string name="desktop_resize_failed">Could not resize. Keeping %1$d × %2$d. Change the browser size to try again.</string>
+    <string name="desktop_app_switching">Opening app on the desktop…</string>
+    <string name="web_desktop_idle">Choose an application to continue</string>
 </resources>
