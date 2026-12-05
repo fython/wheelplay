@@ -87,12 +87,12 @@ private fun PageContent(page: String, content: @Composable ColumnScope.() -> Uni
     }
 }
 
-@Composable private fun Description(text: String) { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+@Composable internal fun Description(text: String) { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 @Composable private fun Heading(text: String) { Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
 @Composable private fun SourcePage.name() = if (title != 0) stringResource(title) else fallback
 
 @Composable
-private fun Action(label: String, action: UiAction, dispatch: UiDispatch, argument: String? = null,
+internal fun Action(label: String, action: UiAction, dispatch: UiDispatch, argument: String? = null,
     primary: Boolean = false, enabled: Boolean = true, tag: String = "action:${action.name}") {
     val modifier = Modifier.testTag(tag).heightIn(min = if (primary) 56.dp else 48.dp)
     if (primary) Button(onClick = { dispatch(action, argument) }, enabled = enabled, modifier = modifier.fillMaxWidth()) { Text(label) }
@@ -101,7 +101,7 @@ private fun Action(label: String, action: UiAction, dispatch: UiDispatch, argume
     }
 }
 
-@Composable private fun CardSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun CardSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(if (LocalConfiguration.current.screenWidthDp < 360) 16.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Heading(title); content()
@@ -109,7 +109,7 @@ private fun Action(label: String, action: UiAction, dispatch: UiDispatch, argume
     }
 }
 
-@Composable private fun Disclosure(title: String, tag: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun Disclosure(title: String, tag: String, content: @Composable ColumnScope.() -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val expansion = stringResource(if (expanded) UiR.string.ui_expanded else UiR.string.ui_collapsed)
     TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth().testTag(tag).semantics { stateDescription = expansion }) {
@@ -230,16 +230,7 @@ private fun Action(label: String, action: UiAction, dispatch: UiDispatch, argume
                 Description(stringResource(UiR.string.vnc_hint)); Description(stringResource(UiR.string.vnc_security_hint))
             }
         }
-        SourcePage.DESKTOP -> {
-            Description(stringResource(UiR.string.desktop_hint))
-            Action(state.desktopDisplay, UiAction.DESKTOP_DISPLAY, dispatch)
-            Description(state.desktopStatus)
-            Action(stringResource(UiR.string.desktop_open_shizuku), UiAction.DESKTOP_SHIZUKU, dispatch)
-            Action(stringResource(UiR.string.desktop_authorize), UiAction.DESKTOP_AUTHORIZE, dispatch)
-            Action(stringResource(UiR.string.desktop_choose_app), UiAction.DESKTOP_APP, dispatch)
-            if (state.desktopApp.isNotEmpty()) Description(state.desktopApp)
-            Action(stringResource(UiR.string.desktop_start), UiAction.DESKTOP_START, dispatch, primary = true, enabled = state.desktopEnabled)
-        }
+        SourcePage.DESKTOP -> DesktopSourceSettings(state, dispatch)
         SourcePage.DIAGNOSTICS -> {
             Description(stringResource(UiR.string.projection_demo_hint))
             Action(stringResource(UiR.string.projection_choose_demo), UiAction.DEMO, dispatch)
