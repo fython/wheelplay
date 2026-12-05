@@ -96,7 +96,22 @@
 <div id="media-message" role="status" aria-live="polite" hidden></div>
 <canvas id="video-canvas" width="0" height="0" aria-label="{{web_live_carplay_video_canvas}}" hidden></canvas>
 <canvas id="video-canvas-webgl" width="0" height="0" aria-label="{{web_live_carplay_video_canvas}}" hidden></canvas>
-<button id="desktop-back" type="button" hidden>{{web_desktop_back}}</button>
+<div id="display-controls-boundary">
+<div id="display-controls" role="group" aria-label="{{web_display_controls}}" hidden>
+<div id="display-controls-left" class="controls-actions is-active"><div class="controls-actions-inner">
+<button id="desktop-back" class="controls-back" type="button" title="{{web_desktop_back}}" aria-label="{{web_desktop_back}}" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg></button>
+<button id="desktop-apps" type="button" title="{{web_desktop_apps}}" aria-label="{{web_desktop_apps}}" aria-haspopup="dialog" aria-controls="desktop-apps-dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button>
+<button id="display-settings" type="button" title="{{ui_settings}}" aria-label="{{ui_settings}}" aria-haspopup="dialog" aria-controls="settings-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg></button>
+</div></div>
+<button id="display-controls-move" type="button" aria-expanded="true" aria-controls="display-controls-left display-controls-right" title="{{web_move_controls}}" aria-label="{{web_move_controls}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/></svg></button>
+<div id="display-controls-right" class="controls-actions" inert aria-hidden="true"><div class="controls-actions-inner">
+<button id="desktop-back-right" class="controls-back" type="button" title="{{web_desktop_back}}" aria-label="{{web_desktop_back}}" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg></button>
+<button id="desktop-apps-right" type="button" title="{{web_desktop_apps}}" aria-label="{{web_desktop_apps}}" aria-haspopup="dialog" aria-controls="desktop-apps-dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button>
+<button id="display-settings-right" type="button" title="{{ui_settings}}" aria-label="{{ui_settings}}" aria-haspopup="dialog" aria-controls="settings-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg></button>
+</div></div>
+</div>
+</div>
+<div id="desktop-idle" hidden><strong>{{web_desktop_idle}}</strong><button id="desktop-idle-open" type="button" class="primary">{{web_desktop_apps}}</button></div>
 <div id="touch-surface" aria-hidden="true"></div>
 <div id="location-message" hidden role="status" aria-live="polite"></div>
 <div id="audio-message" hidden role="status" aria-live="polite"></div>
@@ -119,6 +134,15 @@
 </div>
 </div>
 
+<dialog id="desktop-apps-dialog" aria-labelledby="desktop-apps-title">
+<div class="settings-heading"><h2 id="desktop-apps-title">{{web_desktop_apps}}</h2><button id="desktop-apps-close" type="button">{{web_desktop_close}}</button></div>
+<p id="desktop-apps-description"></p>
+<label for="desktop-apps-search">{{web_desktop_search}}</label>
+<input id="desktop-apps-search" type="search" autocomplete="off" placeholder="{{web_desktop_search}}">
+<div class="settings-actions"><button id="desktop-apps-reopen" type="button">{{web_desktop_reopen}}</button><button id="desktop-apps-refresh" type="button">{{web_desktop_refresh}}</button></div>
+<p id="desktop-apps-message" role="status" aria-live="polite"></p>
+<div id="desktop-apps-list"></div><p id="desktop-apps-empty" hidden>{{web_desktop_empty}}</p>
+</dialog>
 <noscript>{{web_enable_javascript_in_your_browser_settings_then_reload}}</noscript>
 </body>
 </html>

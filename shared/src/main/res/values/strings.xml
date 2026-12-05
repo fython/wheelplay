@@ -646,4 +646,16 @@
     <string name="desktop_resize_failed">Could not resize. Keeping %1$d × %2$d. Change the browser size to try again.</string>
     <string name="desktop_app_switching">Opening app on the desktop…</string>
     <string name="web_desktop_idle">Choose an application to continue</string>
+    <string name="web_display_controls">Display controls</string>
+    <string name="web_move_controls">Drag to move; click to expand or collapse. Arrow keys adjust position.</string>
+    <string name="web_desktop_apps">Applications</string>
+    <string name="web_desktop_reopen">Open last application</string>
+    <string name="web_desktop_search">Search applications</string>
+    <string name="web_desktop_empty">No matching applications</string>
+    <string name="web_desktop_loading">Loading applications…</string>
+    <string name="web_desktop_load_failed">Could not load applications. Try again.</string>
+    <string name="web_desktop_launch_failed">Could not open the application. Choose another application or try again.</string>
+    <string name="web_desktop_launching">Opening application…</string>
+    <string name="web_desktop_refresh">Refresh</string>
+    <string name="web_desktop_close">Close</string>
 </resources>

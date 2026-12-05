@@ -646,4 +646,16 @@
     <string name="desktop_resize_failed">調整尺寸失敗，保持 %1$d × %2$d。改變瀏覽器尺寸可重試。</string>
     <string name="desktop_app_switching">正在切換投影應用程式…</string>
     <string name="web_desktop_idle">選擇應用程式以繼續</string>
+    <string name="web_display_controls">投影控制</string>
+    <string name="web_move_controls">拖曳調整位置，點擊展開或收合；也可用方向鍵移動。</string>
+    <string name="web_desktop_apps">應用程式</string>
+    <string name="web_desktop_reopen">重新開啟上一個應用程式</string>
+    <string name="web_desktop_search">搜尋應用程式</string>
+    <string name="web_desktop_empty">沒有符合的應用程式</string>
+    <string name="web_desktop_loading">正在載入應用程式…</string>
+    <string name="web_desktop_load_failed">無法載入應用程式，請重試。</string>
+    <string name="web_desktop_launch_failed">無法開啟應用程式，請選擇其他應用程式或重試。</string>
+    <string name="web_desktop_launching">正在開啟應用程式…</string>
+    <string name="web_desktop_refresh">重新整理</string>
+    <string name="web_desktop_close">關閉</string>
 </resources>

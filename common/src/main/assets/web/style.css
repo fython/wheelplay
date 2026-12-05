@@ -69,11 +69,41 @@
 
 #location-message{position:absolute;right:16px;top:16px;z-index:2;max-width:min(85%,360px);padding:10px 14px;background:#1c2428e8;border-radius:12px;font-size:13px;color:#efbe90;pointer-events:none}
 
-/* Remains accessible in immersive display mode; absent for sources without Back. */
-#desktop-back{position:absolute;left:12px;bottom:12px;z-index:2;opacity:.85}
+/* A small, movable dock stays above the input surface without reserving video space. */
+#display-controls-boundary{position:absolute;inset:12px;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));left:max(12px,env(safe-area-inset-left));z-index:4;pointer-events:none}
+#display-controls{position:absolute;display:flex;align-items:center;width:max-content;padding:4px;border-radius:20px;background:#1c2428f2;box-shadow:0 2px 6px #0004,0 8px 24px #0005,inset 0 0 0 1px #ffffff1c;pointer-events:auto;user-select:none;-webkit-user-select:none}
+#display-controls button{display:grid;place-items:center;min-width:48px;min-height:48px;padding:0;border:0;border-radius:16px;touch-action:manipulation;cursor:pointer}
+#display-controls svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#display-controls .controls-back{background:#b4d9b1;color:#17251b}
+#display-controls #display-controls-move{min-width:40px;touch-action:none;cursor:grab;color:#98a59f;border-radius:12px}
+#display-controls-move svg{stroke-width:3}
+#display-controls .controls-actions{width:0;opacity:0;visibility:hidden;overflow:hidden;flex:none;pointer-events:none}
+#display-controls .controls-actions-inner{display:flex;gap:2px;width:100px}
+#display-controls-left .controls-actions-inner{padding-right:2px}
+#display-controls-right .controls-actions-inner{padding-left:2px}
+#display-controls .controls-actions.is-active{width:100px;opacity:1;visibility:visible;pointer-events:auto}
+#display-controls.without-back .controls-actions-inner,#display-controls.without-back .controls-actions.is-active{width:50px}
+#display-controls .controls-actions button{flex:none}
+#display-controls.is-collapsed{background:#1c2428db}
+#display-controls.is-collapsed #display-controls-move{color:#d7dfda}
+#display-controls.dragging #display-controls-move{cursor:grabbing}
+#display-controls button:disabled{opacity:.35;cursor:default}
+#display-controls button:focus-visible{outline-offset:1px}
+#display-controls .controls-actions button:focus-visible{outline-offset:-3px}
+#display-controls .controls-back:focus-visible{outline-color:#17251b}
+@media(hover:hover){#display-controls button:hover:not(:disabled){background:#354039}#display-controls .controls-back:hover:not(:disabled){background:#c4e6c1}}
+@media(prefers-reduced-motion:no-preference){
+#display-controls{transition:left .24s cubic-bezier(.2,0,0,1),transform .24s cubic-bezier(.2,0,0,1),background .18s ease}
+#display-controls.dragging,#display-controls.positioning{transition:none}
+#display-controls .controls-actions{transition:width .24s cubic-bezier(.2,0,0,1),opacity .16s ease,visibility 0s linear .24s}
+#display-controls .controls-actions.is-active{transition:width .24s cubic-bezier(.2,0,0,1),opacity .2s ease .04s,visibility 0s}
+#display-controls.dragging .controls-actions{transition:none}
+#display-controls button{transition:background .15s ease,transform .15s ease}
+#display-controls button:active:not(:disabled){transform:scale(.96)}
+}
 
-#settings-dialog,#resize-dialog{position:fixed;inset:0;margin:auto;width:min(560px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:24px;border:1px solid #46514e;border-radius:20px;background:#1c2428;color:#eef2ef;box-shadow:0 24px 80px #0008}
-#settings-dialog::backdrop,#resize-dialog::backdrop{background:#0009}
+#settings-dialog,#resize-dialog,#desktop-apps-dialog{position:fixed;inset:0;margin:auto;width:min(560px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:24px;border:1px solid #46514e;border-radius:20px;background:#1c2428;color:#eef2ef;box-shadow:0 24px 80px #0008}
+#settings-dialog::backdrop,#resize-dialog::backdrop,#desktop-apps-dialog::backdrop{background:#0009}
 .settings-heading{display:flex;align-items:center;justify-content:space-between;gap:20px}
 .settings-heading h2{margin:0;font-size:24px;font-weight:550}
 .settings-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
@@ -111,3 +141,15 @@
 @media(max-height:480px){body.pin-keypad-open #topbar{display:none}}
 
 #resize-dialog p{line-height:1.6} #resize-dialog .settings-actions{justify-content:flex-end;flex-wrap:wrap}
+
+#display-controls.with-apps .controls-actions-inner,#display-controls.with-apps .controls-actions.is-active{width:150px}
+#display-controls.with-apps.without-back .controls-actions-inner,#display-controls.with-apps.without-back .controls-actions.is-active{width:100px}
+#desktop-idle{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;background:#151c20;padding:24px;text-align:center}
+#desktop-idle strong{font-size:24px;font-weight:550;text-wrap:balance}
+#desktop-apps-dialog{width:min(720px,calc(100% - 32px))}
+#desktop-apps-description:empty,#desktop-apps-message:empty{display:none}
+#desktop-apps-search{width:100%;margin-top:8px;letter-spacing:normal}
+#desktop-apps-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin-top:20px}
+#desktop-apps-list .desktop-app{display:flex;flex-direction:column;gap:6px;text-align:left;min-height:76px;padding:16px;border-radius:12px;overflow-wrap:anywhere}
+.desktop-app strong{font-size:16px;font-weight:550}.desktop-app small{font-size:12px;color:#b5beb9}
+#desktop-apps-dialog button{min-height:44px}#desktop-apps-message{color:#efbe90;line-height:1.5}
