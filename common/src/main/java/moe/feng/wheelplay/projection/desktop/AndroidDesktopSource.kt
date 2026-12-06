@@ -161,7 +161,7 @@ internal class AndroidDesktopSource(
         @Volatile private var failure: String? = null
         @Volatile private var startupCleanupFailure: Throwable? = null
         @Volatile private var lastProgress = System.nanoTime()
-        private var startedAt = 0L
+        private var lastFrameReadyAt = 0L
         @Volatile private var lifecycleFailure: ProjectionFailure? = null
         @Volatile private var helperState: DesktopSessionState? = null
         override val state get() = ProjectionSessionState(
@@ -194,7 +194,7 @@ internal class AndroidDesktopSource(
                     connection.start(output.surface, target, initial, systemNavigation)
                     if (stopped.get()) return@enqueue
                     output.activate()
-                    startedAt = System.nanoTime()
+                    lastFrameReadyAt = System.nanoTime()
                     started = true
                     synchronized(resizeLock) { scheduleResize() }
                 }
@@ -230,13 +230,18 @@ internal class AndroidDesktopSource(
                         )
                     }
                     refreshHelperState()
-                    if (awaitingResizeFrame && video?.hasFrame == true) {
+                    val frameReady = video?.hasFrame == true
+                    val now = System.nanoTime()
+                    // WebRTC may have bypassed local decoding entirely. Give its JPEG
+                    // replacement time to render after the browser detaches that stream.
+                    if (frameReady) lastFrameReadyAt = now
+                    if (awaitingResizeFrame && frameReady) {
                         awaitingResizeFrame = false
                         finishResize()
                     }
                     projectionSessions.changed(this)
-                    desktopCheck(video?.hasFrame == true || System.nanoTime() - startedAt < TimeUnit.MILLISECONDS.toNanos(firstFrameTimeoutMillis), DesktopErrorCode.NO_FRAME) {
-                        "No Surface frame within $firstFrameTimeoutMillis ms"
+                    desktopCheck(frameReady || now - lastFrameReadyAt < TimeUnit.MILLISECONDS.toNanos(firstFrameTimeoutMillis), DesktopErrorCode.NO_FRAME) {
+                        "No decoded or browser-displayed frame within $firstFrameTimeoutMillis ms"
                     }
                 }
             }, 500, 500, TimeUnit.MILLISECONDS) } catch (error: RejectedExecutionException) {
@@ -337,7 +342,7 @@ internal class AndroidDesktopSource(
                         config = requested
                         candidate.activate()
                         video = candidate
-                        startedAt = System.nanoTime()
+                        lastFrameReadyAt = System.nanoTime()
                         awaitingResizeFrame = true
                         failure = null
                         lastFailure = null

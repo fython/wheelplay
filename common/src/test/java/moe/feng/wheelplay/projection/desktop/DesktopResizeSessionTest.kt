@@ -506,6 +506,103 @@ class DesktopResizeSessionTest {
         assertFalse("launch:other/.Main" in events)
     }
 
+    @Test fun browserAppListLoadsOffCallerThreadWithoutBlockingAndDropsStoppedSessionResult() {
+        val source = source(); val session = start(source)
+        val runtime = ProjectionRuntime().apply { register(source); adopt(session, setOf(ProjectionResource.DISPLAY)) }
+        val loading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val caller = Thread.currentThread()
+        val worker = java.util.concurrent.atomic.AtomicReference<Thread>()
+        val response = CompletableFuture<org.json.JSONObject>()
+        val control = BrowserDesktopControl(runtime, loadApps = {
+            worker.set(Thread.currentThread()); loading.countDown()
+            check(release.await(3, TimeUnit.SECONDS))
+            listOf(AndroidDesktopSource.BrowserApp("other/.Main", "Other", "other"))
+        })
+        try {
+            control.execute("list", control.snapshot()!!.getLong("generation"), null) { response.complete(it) }
+            assertTrue(loading.await(2, TimeUnit.SECONDS))
+            assertNotSame(caller, worker.get())
+            assertFalse(response.isDone)
+            session.stop().get(3, TimeUnit.SECONDS)
+            release.countDown()
+            assertEquals("stale", response.get(2, TimeUnit.SECONDS).getString("result"))
+            assertFalse(response.get().has("apps"))
+        } finally { release.countDown() }
+    }
+
+    @Test fun browserAppListReturnsLoadedAppsAndHandlesWorkerFailure() {
+        val source = source(); val session = start(source)
+        val runtime = ProjectionRuntime().apply { register(source); adopt(session, setOf(ProjectionResource.DISPLAY)) }
+        var fail = false
+        val control = BrowserDesktopControl(runtime, loadApps = {
+            if (fail) error("Package manager unavailable")
+            listOf(AndroidDesktopSource.BrowserApp("other/.Main", "Other", "other"))
+        })
+        val generation = control.snapshot()!!.getLong("generation")
+        val listed = CompletableFuture<org.json.JSONObject>()
+        control.execute("list", generation, null) { listed.complete(it) }
+        val response = listed.get(2, TimeUnit.SECONDS)
+        assertEquals("listed", response.getString("result"))
+        assertEquals("other/.Main", response.getJSONArray("apps").getJSONObject(0).getString("component"))
+        fail = true
+        val failed = CompletableFuture<org.json.JSONObject>()
+        control.execute("list", generation, null) { failed.complete(it) }
+        assertEquals("failed", failed.get(2, TimeUnit.SECONDS).getString("result"))
+    }
+
+    @Test fun queuedBrowserAppListDoesNotLoadAfterGenerationChanges() {
+        val source = source(); val session = start(source)
+        val runtime = ProjectionRuntime().apply { register(source); adopt(session, setOf(ProjectionResource.DISPLAY)) }
+        val queued = java.util.ArrayDeque<Runnable>()
+        var loaded = false
+        val control = BrowserDesktopControl(runtime, appExecutor = Executor { queued.add(it) }, loadApps = {
+            loaded = true; emptyList()
+        })
+        val response = CompletableFuture<org.json.JSONObject>()
+        control.execute("list", control.snapshot()!!.getLong("generation"), null) { response.complete(it) }
+        runtime.stop().get(3, TimeUnit.SECONDS)
+        queued.removeFirst().run()
+        assertFalse(loaded)
+        assertEquals("stale", response.get().getString("result"))
+    }
+
+    @Test fun browserAppListReportsBusyExecutorWithoutBlocking() {
+        val source = source(); val session = start(source)
+        val runtime = ProjectionRuntime().apply { register(source); adopt(session, setOf(ProjectionResource.DISPLAY)) }
+        val control = BrowserDesktopControl(runtime, appExecutor = Executor { throw RejectedExecutionException() })
+        val response = CompletableFuture<org.json.JSONObject>()
+        control.execute("list", control.snapshot()!!.getLong("generation"), null) { response.complete(it) }
+        assertEquals("failed", response.get().getString("result"))
+    }
+
+    @Test fun lateVideoFallbackGetsTimeToRenderItsFirstImage() {
+        val source = source(frameTimeout = 1_200); val session = start(source)
+        await { healthCalls.get() >= 3 }
+        val before = healthCalls.get()
+        videos.first().hasFrame = false
+        videos.first().hasPublishedFrame = false
+        assertFalse(session.inputReady)
+        await { healthCalls.get() > before }
+        assertFalse("disconnect" in events)
+        videos.first().ready()
+        await { healthCalls.get() > before + 1 }
+        assertTrue(session.inputReady)
+        assertEquals(ProjectionPhase.RUNNING, session.state.phase)
+    }
+
+    @Test fun lateVideoFallbackWithoutDecodedImageStillTimesOut() {
+        val source = source(frameTimeout = 600); val session = start(source)
+        await { healthCalls.get() >= 2 }
+        videos.first().hasFrame = false
+        videos.first().hasPublishedFrame = false
+        await { "disconnect" in events }
+        session.stop().get(3, TimeUnit.SECONDS)
+        assertEquals(DesktopErrorCode.NO_FRAME, source.lastError!!.category)
+        assertFalse(session.inputReady)
+        assertTrue(events.indexOf("disconnect") < events.indexOf("close:1280"))
+    }
+
     @Test fun encoderFailureAfterFirstFrameStopsSessionAndReleasesAfterHelper() {
         val session = start()
         videos.first().failure = IllegalStateException("Encoder drain failed")

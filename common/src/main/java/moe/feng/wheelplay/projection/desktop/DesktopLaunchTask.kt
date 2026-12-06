@@ -4,13 +4,16 @@ import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import androidx.annotation.RequiresApi
 
 /** Reuse only the requested entry point on our display, never a task on the phone. */
+@RequiresApi(29)
 internal fun isReusableDesktopTask(task: ActivityManager.RunningTaskInfo, taskDisplayId: Int,
     displayId: Int, activity: ComponentName): Boolean = displayId > 0 && taskDisplayId == displayId && task.taskId > 0 &&
     (task.baseIntent.component == activity || task.baseActivity == activity)
 
 /** A system app chooser is a launch step which needs the virtual screen's video and input. */
+@RequiresApi(29)
 internal fun isDesktopLaunchTask(
     task: ActivityManager.RunningTaskInfo,
     taskDisplayId: Int,

@@ -37,8 +37,9 @@ internal class BrowserProjectionVideo(
     private var hadViewer = false
     private var lastImageOptions: ImageEncodingOptions? = null
     @Volatile private var published = false
-    @Volatile private var receivedEncodedFrame = false
-    override val hasFrame get() = !closed.get() && (receivedEncodedFrame || offscreen?.hasFrame == true)
+    // Accepting compressed bytes does not prove the local decoder can render them.
+    // Direct WebRTC counts only after the browser acknowledges displayed output.
+    override val hasFrame get() = !closed.get() && (offscreen?.hasFrame == true || !encoded.jpegNeeded)
     override val hasPublishedFrame get() = !closed.get() && (published || !encoded.jpegNeeded)
     private var configured = false
     private var revision = 0L
@@ -115,7 +116,6 @@ internal class BrowserProjectionVideo(
     @Synchronized override fun frame(formatRevision: Long, frame: CompressedVideoFrame, ptsUs: Long): Boolean {
         if (closed.get() || generation < 0 || !configured || formatRevision != revision) return false
         decoder!!.onVideoFrame(0, frame, ptsUs, System.nanoTime(), 0)
-        receivedEncodedFrame = true
         WebSession.setVideoActive(generation, true)
         return true
     }
