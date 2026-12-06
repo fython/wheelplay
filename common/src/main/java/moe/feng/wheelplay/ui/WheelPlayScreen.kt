@@ -22,6 +22,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.shared.R as UiR
@@ -31,6 +32,7 @@ import com.shilapi.xcertplay.projection.ProjectionSourceIds
 
 internal typealias UiDispatch = (UiAction, String?) -> Unit
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WheelPlayScreen(
     page: String, mode: AaConnection, state: WheelPlayUiState, settings: SettingsViewModel,
@@ -38,9 +40,23 @@ internal fun WheelPlayScreen(
 ) {
     WheelPlayTheme {
         val savedPages = rememberSaveableStateHolder()
+        val sourcePage = SourcePage.entries.find { it.id == page }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            topBar = {
+                if (sourcePage != null) TopAppBar(
+                    title = {
+                        Text(sourcePage.name(), modifier = Modifier.semantics { heading() })
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { dispatch(UiAction.NAVIGATE, "phone") },
+                            modifier = Modifier.testTag("source:back")) {
+                            Icon(painterResource(R.drawable.ic_settings_back), stringResource(UiR.string.source_back))
+                        }
+                    },
+                )
+            },
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 NavigationBar {
@@ -61,11 +77,11 @@ internal fun WheelPlayScreen(
                 savedPages.SaveableStateProvider(page) {
                     if (page == "settings") SettingsRoute(settings, settingsActions, dialogs, showDialogs = false,
                         sourceContent = { id -> SourceSettingsContent(id, mode, state.sources, dispatch) }) {}
-                    else PageContent(page) {
+                    else PageContent(page, topPadding = if (sourcePage != null) 8.dp else 24.dp) {
                         when (page) {
                             "service" -> HomeScreen(state.home, dispatch)
                             "phone" -> SourceIndex(state.sources, dispatch)
-                            else -> SourcePage.entries.find { it.id == page }?.let { SourceDetail(it, mode, state.sources, dispatch) }
+                            else -> sourcePage?.let { SourceDetail(it, mode, state.sources, dispatch) }
                         }
                     }
                 }
@@ -78,11 +94,11 @@ internal fun WheelPlayScreen(
 }
 
 @Composable
-private fun PageContent(page: String, content: @Composable ColumnScope.() -> Unit) {
+private fun PageContent(page: String, topPadding: Dp = 24.dp, content: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gutter = maxOf(if (maxWidth < 360.dp) 16.dp else 24.dp, (maxWidth - 760.dp) / 2)
         Column(Modifier.fillMaxSize().testTag("page:$page").verticalScroll(rememberScrollState())
-            .padding(horizontal = gutter).padding(top = 24.dp, bottom = 32.dp),
+            .padding(horizontal = gutter).padding(top = topPadding, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }
@@ -206,12 +222,6 @@ internal fun Action(label: String, action: UiAction, dispatch: UiDispatch, argum
 }
 
 @Composable private fun SourceDetail(page: SourcePage, mode: AaConnection, state: SourcesUi, dispatch: UiDispatch) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { dispatch(UiAction.NAVIGATE, "phone") }, modifier = Modifier.testTag("source:back")) {
-            Icon(painterResource(R.drawable.ic_settings_back), stringResource(UiR.string.source_back))
-        }
-        Text(page.name(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-    }
     if (page != SourcePage.CARPLAY) SessionSummary(page, state, dispatch)
     SourceContent(page, mode, state, dispatch)
 }

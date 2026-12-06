@@ -131,7 +131,7 @@ class SourceNavigationTest : ComposeSettingsTest() {
             navigation.performScrollTo().performClick()
             assertFalse(provider.systemNavigation())
             assertSame(active, projectionSessions.snapshot())
-            compose.onNodeWithTag("source:back").performScrollTo().performClick(); tap("source-desktop")
+            compose.onNodeWithTag("source:back").assertIsDisplayed().performClick(); tap("source-desktop")
             navigation.assertIsOff()
         } finally { projectionSessions.stop().join() }
     }
