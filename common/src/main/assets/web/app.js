@@ -1,5 +1,6 @@
 import { sourcePanel, resizeNotice } from './source-control.js';
 import { t } from './text.js';
+import { createDesktopApps } from './desktop-apps.js';
 import { createDesktopInput } from './desktop-input.js';
 // A surface inversely scaled inside the visual viewport cancels browser zoom.
 // Its bounding rectangle remains in the same CSS coordinates as pointer events.
@@ -15,12 +16,12 @@ export function unzoomedDisplayRect(rect, visual) {
 export function browserViewportSize(width, height) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
   const ratio = width / height;
-  if (ratio < 0.5 || ratio > 4) return null;
+  if (ratio < 0.25 || ratio > 4) return null;
   const scale = Math.min(8192 / Math.max(width, height), Math.max(1, 320 / Math.min(width, height)));
   const even = value => Math.round(value / 2) * 2;
   const h = even(height * scale);
   // Even-pixel rounding must not push an otherwise valid ratio outside bounds.
-  const w = Math.max(Math.ceil(h / 4) * 2, Math.min(h * 4, even(width * scale)));
+  const w = Math.max(Math.ceil(h / 8) * 2, Math.min(h * 4, even(width * scale)));
   if (!Number.isFinite(w) || !Number.isFinite(h) || w < 320 || h < 320 || w > 8192 || h > 8192) return null;
   return { width: w, height: h };
 }
@@ -379,7 +380,7 @@ export function createControlOutbox(socket, {
         if (kind === 'move' && tail && tail.kind === 'move' && tail.type === data.type && tail.eventKind === data.kind) tail.json = json;
         else if (touches.length < 64) touches.push({ kind, json, type: data.type, eventKind: data.kind });
         else { fail(); return false; }
-      } else if (['rtc-start', 'rtc-answer', 'rtc-ready', 'rtc-fallback', 'phone-connect', 'source-action', 'image-format', 'location-start', 'location-stop', 'location-clear', 'media-command'].includes(data.type)) {
+      } else if (['rtc-start', 'rtc-answer', 'rtc-ready', 'rtc-fallback', 'phone-connect', 'source-action', 'desktop-action', 'image-format', 'location-start', 'location-stop', 'location-clear', 'media-command'].includes(data.type)) {
         if (signals.length >= 8 || json.length > 32768) { fail(); return false; }
         if (data.type.startsWith('location-')) locationFix = null;
         signals.push(json);
@@ -1047,6 +1048,7 @@ if (typeof document !== 'undefined') {
   const devicePreference = 'wheelplay.browserDevice';
   let pairingToken = null, qrGeneration = 0, qrTimer = null, qrRequest = null;
   let viewportReportTimer = null, lastViewportSignature = '';
+  let viewportPixelRatio = window.devicePixelRatio || 1;
   const ignoreZoomOption = $('ignore-browser-zoom');
   const ignoreZoomPreference = 'wheelplay.ignoreBrowserZoom';
   try { ignoreZoomOption.checked = window.localStorage.getItem(ignoreZoomPreference) === 'true'; } catch (_) {}
@@ -1301,11 +1303,17 @@ if (typeof document !== 'undefined') {
   const desktop = createDesktopInput({ send, pointerEnabled: () => pointerInput,
     keyboardEnabled: () => keyboardInput, interactive: () => live,
     point: (event, surface, clamp) => mapPoint(event.clientX, event.clientY, surface.getBoundingClientRect(), width, height, clamp) });
-  $('desktop-back').addEventListener('click', () => {
+  const desktopBackButtons = [$('desktop-back'), $('desktop-back-right')];
+  for (const button of desktopBackButtons) button.addEventListener('click', () => {
     if (!backButton || !live) return;
     release();
     send({ type: 'input', kind: 'key', key: 'BrowserBack', down: true }, 'boundary');
     send({ type: 'input', kind: 'key', key: 'BrowserBack', down: false }, 'boundary');
+  });
+  const desktopApps = createDesktopApps({ document, send, t,
+    changed: () => presentation.refresh(),
+    beforeOpen: () => { release(); finishControlsDrag(); clearControlsIdle(); },
+    canOpen: () => !display.hidden && !settingsDialog.open && !resizeDialog.open,
   });
   let desktopRevision = presentation.current.revision;
   const browserMedia = createBrowserMediaSession({ send });
@@ -1345,14 +1353,15 @@ if (typeof document !== 'undefined') {
       if (!socket || socket.readyState !== WebSocket.OPEN || display.hidden) return;
       const rect = display.getBoundingClientRect();
       const zoom = ignoreZoomOption.checked ? window.visualViewport?.scale || 1 : 1;
-      const scale = (window.devicePixelRatio || 1) * zoom;
+      viewportPixelRatio = window.devicePixelRatio || 1;
+      const scale = viewportPixelRatio * zoom;
       const size = browserViewportSize(rect.width * scale, rect.height * scale);
       if (!size) return;
       const { width, height } = size;
-      const signature = `${width}x${height}`;
+      const signature = `${width}x${height}@${scale}`;
       if (signature === lastViewportSignature) return;
       lastViewportSignature = signature;
-      send({ type: 'viewport', width, height });
+      send({ type: 'viewport', width, height, scale });
     }, 180);
   }
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(scheduleViewportReport).observe(display);
@@ -1370,14 +1379,160 @@ if (typeof document !== 'undefined') {
       : { type: 'input', kind: 'release' });
   }
   function openSettings() {
-    if (display.hidden || settingsDialog.open) return;
+    if (display.hidden || settingsDialog.open || resizeDialog.open || desktopApps.open) return;
+    finishControlsDrag();
     release();
     $('settings-ignore-browser-zoom').checked = ignoreZoomOption.checked;
     settingsDialog.showModal();
+    clearControlsIdle();
     presentation.refresh();
   }
+  for (const id of ['display-settings', 'display-settings-right']) $(id).addEventListener('click', openSettings);
+  const controls = $('display-controls'), controlsBoundary = $('display-controls-boundary');
+  const moveControls = $('display-controls-move');
+  const controlGroups = { left: $('display-controls-left'), right: $('display-controls-right') };
+  let controlsPosition = { side: 'left', y: .72 }, controlsDrag = null, suppressControlsClick = false;
+  let controlsCollapsed = false, controlsIdleTimer = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem('wheelplay.displayControls'));
+    if (saved && ['left', 'right'].includes(saved.side) && Number.isFinite(saved.y)) {
+      controlsPosition = { side: saved.side, y: Math.max(0, Math.min(1, saved.y)) };
+    }
+  } catch (_) {}
+  function clearControlsIdle() { clearTimeout(controlsIdleTimer); controlsIdleTimer = null; }
+  function armControlsIdle() {
+    clearControlsIdle();
+    if (controls.hidden || controlsCollapsed || controlsDrag || document.hidden || settingsDialog.open || resizeDialog.open || desktopApps.open || desktopApps.idle) return;
+    controlsIdleTimer = setTimeout(() => {
+      controlsIdleTimer = null;
+      if (controls.hidden || controlsDrag || document.hidden || settingsDialog.open || resizeDialog.open || desktopApps.open || desktopApps.idle) return;
+      // Mouse focus must not keep the dock open forever after a click. Keyboard
+      // focus is retained; focusout will start a fresh idle period.
+      const focused = document.activeElement;
+      if (focused && controls.contains(focused) && focused.matches(':focus-visible')) return;
+      setControlsExpanded(false);
+    }, 3000);
+  }
+  function renderControls() {
+    controls.setAttribute('data-side', controlsPosition.side);
+    controls.classList.toggle('is-collapsed', controlsCollapsed);
+    moveControls.setAttribute('aria-expanded', String(!controlsCollapsed));
+    for (const [side, group] of Object.entries(controlGroups)) {
+      const active = !controlsCollapsed && controlsPosition.side === side;
+      // Inactive duplicates animate out but immediately leave the tab order and
+      // accessibility tree, and cannot send remote commands during the fade.
+      if (!active && document.activeElement && group.contains(document.activeElement)) moveControls.focus({ preventScroll: true });
+      group.inert = !active;
+      group.setAttribute('aria-hidden', String(!active));
+      group.classList.toggle('is-active', active);
+    }
+  }
+  function setControlsExpanded(expanded) {
+    controlsCollapsed = !expanded; renderControls(); armControlsIdle();
+  }
+  function controlsBounds() {
+    return { x: Math.max(0, controlsBoundary.clientWidth - controls.offsetWidth),
+      y: Math.max(0, controlsBoundary.clientHeight - controls.offsetHeight) };
+  }
+  function placeControls(animate = true) {
+    if (controls.hidden || controlsDrag) return;
+    controls.classList.toggle('positioning', !animate);
+    const right = controlsPosition.side === 'right';
+    // Anchor the outside edge, so width animations never pull the dock away
+    // from that edge. No per-frame layout reads are needed while collapsing.
+    controls.style.left = `${right ? controlsBoundary.clientWidth : 0}px`;
+    controls.style.transform = right ? 'translateX(-100%)' : 'translateX(0)';
+    controls.style.top = `${controlsPosition.y * controlsBounds().y}px`;
+    if (!animate) {
+      // Commit the resize immediately so a shrinking viewport cannot strand the
+      // handle outside the screen for the duration of the docking transition.
+      void controls.offsetWidth;
+      controls.classList.toggle('positioning', false);
+    }
+  }
+  function saveControlsPosition() {
+    try { localStorage.setItem('wheelplay.displayControls', JSON.stringify(controlsPosition)); } catch (_) {}
+    renderControls(); placeControls(); armControlsIdle();
+  }
+  function finishControlsDrag(commit = false) {
+    if (!controlsDrag) return;
+    const drag = controlsDrag; controlsDrag = null;
+    suppressControlsClick = drag.moved;
+    if (moveControls.hasPointerCapture(drag.id)) moveControls.releasePointerCapture(drag.id);
+    if (commit && drag.moved) {
+      const bounds = controlsBounds();
+      controlsPosition = { side: controls.offsetLeft > bounds.x / 2 ? 'right' : 'left',
+        y: bounds.y ? controls.offsetTop / bounds.y : controlsPosition.y };
+      controlsCollapsed = false;
+    }
+    controls.classList.remove('dragging');
+    for (const group of Object.values(controlGroups)) {
+      group.style.removeProperty('width'); group.style.removeProperty('opacity');
+    }
+    saveControlsPosition();
+  }
+  function hideControls() {
+    finishControlsDrag(); clearControlsIdle(); controls.hidden = true;
+  }
+  moveControls.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || controlsDrag) return;
+    release(); clearControlsIdle(); suppressControlsClick = false;
+    const rect = controls.getBoundingClientRect(), boundary = controlsBoundary.getBoundingClientRect();
+    const scale = boundary.width / controlsBoundary.clientWidth || 1;
+    const left = (rect.left - boundary.left) / scale, top = (rect.top - boundary.top) / scale;
+    controlsDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, left, top, moved: false };
+    for (const group of Object.values(controlGroups)) {
+      const style = getComputedStyle(group);
+      const groupWidth = style.width, opacity = style.opacity;
+      group.style.width = groupWidth; group.style.opacity = opacity;
+    }
+    // Freeze the currently rendered position even if a previous snap is still
+    // animating, including both action groups so the handle stays under the finger.
+    controls.classList.add('dragging');
+    controls.style.left = `${left}px`; controls.style.top = `${top}px`;
+    controls.style.transform = 'translateX(0)';
+    moveControls.setPointerCapture(event.pointerId);
+  });
+  moveControls.addEventListener('pointermove', event => {
+    if (controlsDrag?.id !== event.pointerId) return;
+    const dx = event.clientX - controlsDrag.x, dy = event.clientY - controlsDrag.y;
+    if (!controlsDrag.moved && Math.hypot(dx, dy) < 6) return;
+    controlsDrag.moved = true;
+    const rect = controlsBoundary.getBoundingClientRect(), bounds = controlsBounds();
+    const scale = rect.width / controlsBoundary.clientWidth || 1;
+    controls.style.left = `${Math.max(0, Math.min(bounds.x, controlsDrag.left + dx / scale))}px`;
+    controls.style.top = `${Math.max(0, Math.min(bounds.y, controlsDrag.top + dy / scale))}px`;
+  });
+  moveControls.addEventListener('pointerup', event => {
+    if (controlsDrag?.id === event.pointerId) finishControlsDrag(true);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) moveControls.addEventListener(type, () => finishControlsDrag());
+  moveControls.addEventListener('click', event => {
+    if (event.detail && suppressControlsClick) { suppressControlsClick = false; return; }
+    setControlsExpanded(controlsCollapsed);
+  });
+  moveControls.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); setControlsExpanded(false); return; }
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'Home') controlsPosition = { side: 'left', y: .72 };
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') controlsPosition.side = event.key === 'ArrowLeft' ? 'left' : 'right';
+    else controlsPosition.y = Math.max(0, Math.min(1, controlsPosition.y + (event.key === 'ArrowUp' ? -.1 : .1)));
+    controlsCollapsed = false; saveControlsPosition();
+  });
+  for (const type of ['pointermove', 'pointerup', 'click', 'focusin', 'focusout']) controls.addEventListener(type, armControlsIdle);
+  controls.addEventListener('pointerdown', clearControlsIdle);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => { finishControlsDrag(); placeControls(false); }).observe(controlsBoundary);
+  }
+  window.addEventListener('resize', () => { finishControlsDrag(); placeControls(false); });
+  window.addEventListener('blur', () => { finishControlsDrag(); armControlsIdle(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { finishControlsDrag(); clearControlsIdle(); } else armControlsIdle();
+  });
+  renderControls();
   $('settings-close').addEventListener('click', () => settingsDialog.close());
-  settingsDialog.addEventListener('close', () => presentation.refresh());
+  settingsDialog.addEventListener('close', () => { presentation.refresh(); armControlsIdle(); });
   $('settings-fullscreen').addEventListener('click', toggleFullscreen);
   $('settings-disconnect').addEventListener('click', () => disconnect());
   function renderPresentation(value) {
@@ -1385,13 +1540,15 @@ if (typeof document !== 'undefined') {
       debugRevision = value.revision; imageDebugStats.reset(); performanceStats.receiver = null;
     }
     if (value.revision !== desktopRevision) {
+      if (pointers.size || desktop.active) release();
+      else cancelMove();
       desktop.release(false); desktopRevision = value.revision;
     }
     renderResizeNotice();
-    live = value.interactive && !settingsDialog.open && !resizeDialog.open;
+    live = value.interactive && !settingsDialog.open && !resizeDialog.open && !desktopApps.open && !desktopApps.idle;
     for (const surface of [...screens, video, canvas, heldFrame].filter(Boolean)) surface.classList.toggle('stale', !value.visible);
     touchSurface.classList.toggle('stale', !live);
-    $('waiting').hidden = value.visible;
+    $('waiting').hidden = value.visible || desktopApps.idle;
     const panel = sourcePanel(sourceControl, value, !!rendererStats.fallbackReason);
     $('stage').textContent = t(panel.title, panel.name || '');
     $('source-action').hidden = !panel.action;
@@ -1401,7 +1558,7 @@ if (typeof document !== 'undefined') {
     $('media-retry').hidden = !panel.retry;
     $('source-stop').hidden = !value.visible || sourceControl?.action !== 'stop';
     $('source-stop').disabled = sourceRequest !== null;
-    $('desktop-back').disabled = !live;
+    for (const button of desktopBackButtons) button.disabled = !live;
     if (!live && (pointers.size || desktop.active)) release();
     const rtcVisible = rtc && value.visible && value.frame?.transport === 'rtc';
     rendererStats.activeMode = rtcVisible ? launchMode : value.visible ? 'jpeg' : 'waiting';
@@ -1411,7 +1568,7 @@ if (typeof document !== 'undefined') {
     $('status').textContent = value.state === 'recovering' ? t('web_video_recovering', transport) :
       value.visible ? value.interactive ? t('web_transport_touch_connected', transport, rtc?.recovering ? t('web_waiting_for_recovery') : '') :
         t('web_video_input_unavailable', transport) : t('web_source_waiting');
-    $('media-message').hidden = !value.visible || value.interactive;
+    $('media-message').hidden = !value.visible || value.interactive || desktopApps.idle;
     $('media-message').textContent = value.visible && !value.interactive ? $('status').textContent : '';
     renderDebug();
   }
@@ -1496,6 +1653,8 @@ if (typeof document !== 'undefined') {
   }
   function disconnect(refreshQr = true) {
     closePinKeypad();
+    desktopApps.reset();
+    hideControls();
     if (settingsDialog.open) settingsDialog.close();
     stopQr();
     authGeneration++;
@@ -1590,6 +1749,13 @@ if (typeof document !== 'undefined') {
         presentation.refresh();
         if (Date.now() - lastStatus > 6000) { ws.close(); return; }
         send({ type: 'ping' });
+        // Chrome device emulation can change DPR without resize/visualViewport or
+        // resolution media-query events. Sample the scalar on the existing heartbeat;
+        // only a change schedules a report, so this adds no layout reads while idle.
+        if ((window.devicePixelRatio || 1) !== viewportPixelRatio) {
+          viewportPixelRatio = window.devicePixelRatio || 1;
+          scheduleViewportReport();
+        }
         if (pointers.size) send({ type: 'touch', contacts: contacts() }, 'move');
         desktop.heartbeat();
       }, 400);
@@ -1611,6 +1777,7 @@ if (typeof document !== 'undefined') {
           }
           rtc.receive(data); return;
         }
+        if (desktopApps.receive(data)) return;
         if (data.type === 'source-action-result') {
           if (data.requestId !== sourceRequest) return;
           sourceRequest = null; clearTimeout(sourceRequestTimer);
@@ -1627,6 +1794,8 @@ if (typeof document !== 'undefined') {
             sourceReply = ''; sourceRequest = null; clearTimeout(sourceRequestTimer);
           }
           sourceControl = data.sourceControl?.version === 1 ? data.sourceControl : null;
+          desktopApps.status(data.desktop);
+          controls.classList.toggle('with-apps', !!data.desktop);
           performanceStats.source = data.performance?.source ?? null;
           performanceStats.transport = data.performance?.transport ?? null;
           performanceStats.image = data.performance?.image ?? null;
@@ -1639,7 +1808,14 @@ if (typeof document !== 'undefined') {
           if (pointerInput !== (data.pointerInput === true) || keyboardInput !== (data.keyboardInput === true)) desktop.release();
           pointerInput = data.pointerInput === true; keyboardInput = data.keyboardInput === true;
           backButton = data.backButton === true;
-          $('desktop-back').hidden = !backButton;
+          for (const button of desktopBackButtons) button.hidden = !backButton;
+          controls.classList.toggle('without-back', !backButton);
+          const showControls = backButton || !!data.desktop || sourceControl?.activeId === 'android-desktop';
+          if (!showControls) hideControls();
+          else if (controls.hidden) {
+            controls.hidden = false;
+            setControlsExpanded(true); placeControls(false);
+          }
           if (previousRevision !== presentation.current.revision) {
             jpeg.cancelPending();
             if (rtcMedia.revision !== presentation.current.revision) { rtc.close(); rtcRequested = false; }
@@ -1682,10 +1858,12 @@ if (typeof document !== 'undefined') {
       clearTimeout(connectTimer);
       if (socket !== ws) return;
       if (settingsDialog.open) settingsDialog.close();
+      desktopApps.reset();
       clearTimeout(sourceRequestTimer); sourceRequest = null; sourceControl = null; sourceReply = '';
       if (outbox) { outbox.close(); outbox = null; }
       cancelMove();
-      socket = null; pointers.clear(); desktop.release(false); pointerInput = false; keyboardInput = false; backButton = false; $('desktop-back').hidden = true;
+      socket = null; pointers.clear(); desktop.release(false); pointerInput = false; keyboardInput = false; backButton = false; for (const button of desktopBackButtons) button.hidden = true;
+      hideControls();
       clearInterval(heartbeat); presentation.close(); cleanupRtc(); cleanupImage();
       browserMedia.close(); browserAudio.close(); $('audio-message').hidden = true;
       browserLocation.close();
@@ -1776,7 +1954,7 @@ if (typeof document !== 'undefined') {
     $('resize-foreground').hidden = notice.canReconnect;
     $('resize-reconnect').disabled = !notice.canReconnect || sourceRequest !== null;
     if ((force || dismissedResize !== notice.key) && !settingsDialog.open && !resizeDialog.open) {
-      release(); desktop.release(); resizeDialog.showModal();
+      release(); desktop.release(); finishControlsDrag(); resizeDialog.showModal(); clearControlsIdle();
     }
   }
   function dismissResize() {
@@ -1785,7 +1963,7 @@ if (typeof document !== 'undefined') {
   }
   $('resize-later').addEventListener('click', dismissResize);
   resizeDialog.addEventListener('cancel', event => { event.preventDefault(); dismissResize(); });
-  resizeDialog.addEventListener('close', () => presentation.refresh());
+  resizeDialog.addEventListener('close', () => { presentation.refresh(); armControlsIdle(); });
   $('resize-review').addEventListener('click', () => { settingsDialog.close(); renderResizeNotice(true); presentation.refresh(); });
   $('resize-reconnect').addEventListener('click', () => {
     if (!resizeNotice(sourceControl)?.canReconnect || sourceRequest !== null) return;

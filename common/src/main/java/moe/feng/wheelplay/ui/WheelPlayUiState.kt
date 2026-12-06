@@ -20,7 +20,7 @@ internal enum class UiAction {
     CHOOSE_PHONE, CARPLAY_CONNECT, CARPLAY_USB, CARPLAY_STOP, HOTSPOT,
     AA_LOCAL, AA_USB, AA_NETWORK, AA_HELP, VNC, STOP_SOURCE,
     PLUGIN_REFRESH, PLUGIN_ENABLE, PLUGIN_DISABLE, PLUGIN_SETTINGS, PLUGIN_CONNECT,
-    DESKTOP_DISPLAY, DESKTOP_SHIZUKU, DESKTOP_AUTHORIZE, DESKTOP_APP, DESKTOP_START, DEMO,
+    DESKTOP_DISPLAY, DESKTOP_ADAPTIVE, DESKTOP_SYSTEM_NAVIGATION, DESKTOP_SHIZUKU, DESKTOP_AUTHORIZE, DESKTOP_APP, DESKTOP_START, DEMO,
 }
 internal data class AddressUi(val description: String, val url: String)
 internal data class HomeUi(
@@ -45,6 +45,9 @@ internal data class SourcesUi(
     val carLifeCanConnect: Boolean = true,
     val carPlayStatus: String = "", val carPlayRunning: Boolean = false, val carPlayEnabled: Boolean = false,
     val phone: String = "", val setupError: String? = null, val hotspotHint: String? = null,
-    val desktopStatus: String = "", val desktopEnabled: Boolean = false, val desktopDisplay: String = "", val desktopApp: String = "",
+    val desktopStatus: String = "", val desktopEnabled: Boolean = false, val desktopDisplay: String = "", val desktopApp: String = "", val desktopAppSwitching: Boolean = false,
+    val desktopAdaptive: Boolean = true, val desktopCurrentSize: String? = null,
+    val desktopSystemNavigation: Boolean = false, val desktopSystemNavigationSupported: Boolean = false,
+    val desktopPermissionReady: Boolean = false,
 )
 internal data class WheelPlayUiState(val home: HomeUi = HomeUi(), val sources: SourcesUi = SourcesUi())

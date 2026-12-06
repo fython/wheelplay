@@ -63,7 +63,7 @@
     <string name="settings_safe_area">Display safe area</string>
     <string name="settings_safe_area_description">Add margins where head-unit controls cover the edges, scaled to the display resolution. Saving reconnects the iPhone to lay out CarPlay inside the safe area. Touch coordinates still cover the full display.</string>
     <string name="settings_adaptive_size">Adapt to browser size</string>
-    <string name="settings_adaptive_size_description">Immediately passes the browser viewport to input sources that support size negotiation. The source may resize or require reconnection.</string>
+    <string name="settings_adaptive_size_description">Immediately passes the browser viewport to compatible input sources. Android virtual desktop resizes during the session; other sources may require reconnection.</string>
     <string name="settings_resolution">Resolution</string>
     <string name="settings_original_resolution">Original resolution</string>
     <string name="settings_resolution_lower" formatted="false">80% · Lower load</string>

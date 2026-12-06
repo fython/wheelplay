@@ -17,6 +17,7 @@ const androidServer = await readFile(new URL('../common/src/main/java/com/shilap
 const csp = androidServer.match(/"(default-src 'self';[^"\n]+)"/)[1];
 const profile = await mkdtemp(join(tmpdir(), 'wheelplay-media-'));
 const webglOnly = process.argv.includes('--webgl-only');
+const viewportOnly = process.argv.includes('--viewport-only');
 function image(width, height, codec = 'mjpeg') {
   const result = spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `testsrc=size=${width}x${height}:rate=1`,
     '-frames:v', '1', '-f', 'image2pipe', '-vcodec', codec, 'pipe:1']);
@@ -25,7 +26,9 @@ function image(width, height, codec = 'mjpeg') {
 const images = { jpeg: [image(320, 180), image(180, 320)], webp: [image(320, 180, 'libwebp'), image(180, 320, 'libwebp')] };
 let viewer, connections = 0, acks = 0, paused = false, sequence = 0, format = 'jpeg', jpegFallbacks = 0, webpProbes = 0;
 const pendingImages = new Map();
-const touches = [], errors = [], mediaCommands = [], desktopInputs = [], sourceActions = [];
+let desktopLaunchFails = false;
+const desktopActions = [];
+const touches = [], errors = [], mediaCommands = [], desktopInputs = [], sourceActions = [], viewportReports = [];
 let media = { type: 'status', mediaProtocol: 3, sessionId: 7, videoEpoch: 1, width: 320, height: 180,
   sourceState: 'ready', inputReady: true, streaming: true, stage: 'Synthetic browser test' };
 const server = http.createServer(async (req, res) => {
@@ -48,7 +51,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/i18n.js') {
     res.setHeader('Content-Type', 'text/javascript'); res.end(`globalThis.wheelplayMessages=${JSON.stringify(messages)};`); return;
   }
-  const file = { '/': 'index.html', '/app.js': 'app.js', '/source-control.js': 'source-control.js', '/desktop-input.js': 'desktop-input.js', '/text.js': 'text.js', '/browser-audio.js': 'browser-audio.js', '/browser-media-session.js': 'browser-media-session.js', '/browser-location.js': 'browser-location.js',
+  const file = { '/': 'index.html', '/app.js': 'app.js', '/source-control.js': 'source-control.js', '/desktop-input.js': 'desktop-input.js', '/desktop-apps.js': 'desktop-apps.js', '/text.js': 'text.js', '/browser-audio.js': 'browser-audio.js', '/browser-media-session.js': 'browser-media-session.js', '/browser-location.js': 'browser-location.js',
     '/style.css': 'style.css', '/audio-worklet.js': 'audio-worklet.js' }[req.url];
   if (!file) { res.writeHead(404); res.end(); return; }
   let body = await readFile(new URL(file, root));
@@ -76,6 +79,7 @@ wss.on('connection', ws => {
   let initial = true;
   ws.on('message', data => {
     const message = JSON.parse(data);
+    if (message.type === 'viewport') viewportReports.push(message);
     if (message.type === 'input') desktopInputs.push(message);
     if (message.type === 'ack') {
       assert.deepEqual(pendingImages.get(message.sequence), { sessionId: message.sessionId, videoEpoch: message.videoEpoch });
@@ -90,6 +94,15 @@ wss.on('connection', ws => {
     if (message.type === 'source-action') {
       sourceActions.push(message);
       ws.send(JSON.stringify({ type: 'source-action-result', requestId: message.requestId, result: 'requested' }));
+    }
+    if (message.type === 'desktop-action') {
+      desktopActions.push(message);
+      const result = message.action === 'list' ? { result: 'listed', apps: [
+        { component: 'music/.Main', label: 'Music', packageName: 'music' },
+        { component: 'maps/.Main', label: 'Maps', packageName: 'maps' } ] } :
+        { result: desktopLaunchFails ? 'failed' : 'launched' };
+      if (message.action === 'launch' && !desktopLaunchFails) media.desktop = { ...media.desktop, idle: false };
+      ws.send(JSON.stringify({ type: 'desktop-action-result', requestId: message.requestId, generation: message.generation, ...result }));
     }
     if (message.type === 'media-command') {
       mediaCommands.push(message);
@@ -157,7 +170,40 @@ try {
   await command('Runtime.enable');
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
   await wait(`!!window.wheelplayStats && !!document.getElementById('connect') && !document.getElementById('connect').disabled`);
-  if (webglOnly) {
+  if (viewportOnly) {
+    await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await evaluate(`document.getElementById('code-digit-1').dispatchEvent(new ClipboardEvent('paste', {
+      clipboardData:(()=>{const data=new DataTransfer();data.setData('text','123456');return data})(),cancelable:true}));
+      document.getElementById('connect').click();`);
+    await wait(showing);
+    const reports = [];
+    for (const scale of [1, 2, 3, 1.5, 1]) {
+      const before = viewportReports.length;
+      await evaluate(`window.viewportEvents=[];window.onresize=()=>viewportEvents.push('resize');`);
+      await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: scale, mobile: true });
+      const expected = { type: 'viewport', width: Math.round(390 * scale / 2) * 2, height: 844 * scale, scale };
+      for (let attempt = 0; attempt < 80 && JSON.stringify(viewportReports.at(-1)) !== JSON.stringify(expected); attempt++) await pause(50);
+      assert.deepEqual(viewportReports.at(-1), expected, 'Tall phone and DPR-only change must reach the server');
+      const events = await evaluate('viewportEvents');
+      if (scale !== 1 || reports.length) {
+        assert.equal(viewportReports.length, before + 1, 'DPR-only change publishes one debounced update');
+        assert.deepEqual(events, [], 'Reproduction must not depend on a window resize event');
+      }
+      reports.push({ ...expected, events });
+    }
+    for (const [width, height, scale] of [[844, 390, 3], [1920, 1080, 2], [2560, 1440, 2], [1700, 900, 1.5], [390, 844, 1]]) {
+      await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: true });
+      const expected = { type: 'viewport', width: Math.round(width * scale / 2) * 2, height: Math.round(height * scale / 2) * 2, scale };
+      for (let attempt = 0; attempt < 80 && JSON.stringify(viewportReports.at(-1)) !== JSON.stringify(expected); attempt++) await pause(50);
+      assert.deepEqual(viewportReports.at(-1), expected, 'Size and DPR changes must be reported together');
+      reports.push(expected);
+    }
+    const count = viewportReports.length;
+    await pause(1000);
+    assert.equal(viewportReports.length, count, 'Idle heartbeats must not repeat viewport reports');
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ passed: true, reports, checks: ['390x844 portrait phone', 'DPR-only changes without resize', 'simultaneous size and DPR changes', 'stable heartbeat deduplication'] }, null, 2));
+  } else if (webglOnly) {
     const webgl = await evaluate(`(${verifyCanvasWebgl.toString()})()`);
     await command('Page.reload');
     await wait(`!!window.wheelplayStats && document.getElementById('renderer-video-canvas').checked &&
@@ -414,6 +460,188 @@ try {
   await evaluate("document.getElementById('touch-surface').blur()");
   await pause(100);
   assert.equal(desktopInputs.at(-1).kind, 'release', 'Blur releases remote modifiers');
+  // Exercise the visible desktop controls using trusted input, not DOM click shortcuts.
+  status({ backButton: true });
+  await wait(`!document.getElementById('display-controls').hidden`);
+  const settleControls = () => wait(`!document.getElementById('display-controls').getAnimations({subtree:true}).some(animation=>animation.playState==='running')`);
+  const controlCenter = id => evaluate(`(() => {
+    let id=${JSON.stringify(id)};
+    if (['desktop-back','display-settings','desktop-apps'].includes(id) && document.getElementById('display-controls').dataset.side==='right') id+='-right';
+    const r=document.getElementById(id).getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2};
+  })()`);
+  const clickControl = async id => {
+    if (['desktop-back','display-settings','desktop-apps'].includes(id) && await evaluate(`document.getElementById('display-controls-move').getAttribute('aria-expanded')==='false'`)) await clickControl('display-controls-move');
+    await settleControls();
+    const p = await controlCenter(id);
+    await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...p, button: 'left', buttons: 1, clickCount: 1 });
+    await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...p, button: 'left', buttons: 0, clickCount: 1 });
+  };
+  assert.equal(await evaluate(`document.querySelectorAll('#display-controls button').length`), 7, 'Two action groups share one handle');
+  const dockLayout = () => evaluate(`(() => {
+    const dock=document.getElementById('display-controls'), grip=document.getElementById('display-controls-move');
+    const left=document.getElementById('display-controls-left'), right=document.getElementById('display-controls-right');
+    const r=dock.getBoundingClientRect(), boundary=document.getElementById('display-controls-boundary').getBoundingClientRect();
+    return {side:dock.dataset.side,expanded:grip.getAttribute('aria-expanded')==='true',width:r.width,
+      left:r.left,right:r.right,edgeLeft:boundary.left,edgeRight:boundary.right,
+      leftInert:left.inert,rightInert:right.inert,gripX:grip.getBoundingClientRect().x,
+      backX:document.getElementById(dock.dataset.side==='right'?'desktop-back-right':'desktop-back').getBoundingClientRect().x};
+  })()`);
+  await settleControls();
+  let dockState = await dockLayout();
+  assert.ok(dockState.backX < dockState.gripX && !dockState.leftInert && dockState.rightInert, 'Left dock ends with the handle');
+  const keysBeforeBack = desktopInputs.filter(e => e.kind === 'key').length;
+  const touchesBeforeControls = touches.length;
+  await clickControl('desktop-back'); await pause(100);
+  assert.deepEqual(desktopInputs.filter(e => e.kind === 'key').slice(keysBeforeBack).map(e => [e.key,e.down]),
+    [['BrowserBack',true],['BrowserBack',false]], 'Visible Back sends exactly one versioned key pair');
+  assert.equal(touches.length, touchesBeforeControls, 'Back cannot send a touch to the projected application');
+  await clickControl('display-settings');
+  await wait(`document.getElementById('settings-dialog').open`);
+  const inputsBeforeSettingsTouch = touches.length + desktopInputs.length;
+  await touch('pointerdown'); await touch('pointerup'); await pause(50);
+  assert.equal(touches.length + desktopInputs.length, inputsBeforeSettingsTouch, 'Local settings isolates remote input');
+  await clickControl('settings-close');
+  await wait(`!document.getElementById('touch-surface').classList.contains('stale')`);
+  assert.equal(await evaluate(`document.activeElement.id`), 'display-settings', 'Dialog returns focus to its visible opener');
+  const grip = await controlCenter('display-controls-move');
+  const target = await evaluate(`({x:innerWidth-30,y:innerHeight*.35})`);
+  const dragInputStart = desktopInputs.length;
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...grip, button: 'left', buttons: 1, clickCount: 1 });
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target, button: 'left', buttons: 1 });
+  await evaluate(`window.dockAnimation=[];requestAnimationFrame(function sample(t){
+    const left=document.getElementById('display-controls-left').getBoundingClientRect().width;
+    const right=document.getElementById('display-controls-right').getBoundingClientRect().width;
+    dockAnimation.push({t,left,right});if(dockAnimation.length<24)requestAnimationFrame(sample);
+  });`);
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...target, button: 'left', buttons: 0, clickCount: 1 });
+  await pause(50);
+  const savedControls = await evaluate(`JSON.parse(localStorage.getItem('wheelplay.displayControls'))`);
+  assert.equal(savedControls.side, 'right', 'Drag snaps to the nearest edge without the following click switching sides');
+  assert.ok(desktopInputs.slice(dragInputStart).every(e => e.kind === 'release'), 'Moving controls does not send remote pointer/key events');
+  await settleControls(); dockState = await dockLayout();
+  assert.ok(dockState.gripX < dockState.backX && dockState.leftInert && !dockState.rightInert, 'Right dock starts with the handle and retires the left buttons');
+  assert.ok(await evaluate(`dockAnimation.some(s=>s.left>1 && s.left<99 && s.right>1 && s.right<99)`), 'Swapping sides interpolates both action groups');
+  const keysBeforeRightBack = desktopInputs.filter(e => e.kind === 'key').length;
+  await clickControl('desktop-back'); await pause(80);
+  assert.deepEqual(desktopInputs.filter(e => e.kind === 'key').slice(keysBeforeRightBack).map(e => [e.key,e.down]),
+    [['BrowserBack',true],['BrowserBack',false]], 'Right-side Back sends exactly one key pair');
+  await clickControl('display-settings');
+  await wait(`document.getElementById('settings-dialog').open`);
+  await pause(3300);
+  assert.equal((await dockLayout()).expanded, true, 'An open settings dialog suspends idle collapse');
+  await clickControl('settings-close');
+  const inputsBeforeCollapse = desktopInputs.length;
+  await wait(`document.getElementById('display-controls-move').getAttribute('aria-expanded')==='false'`);
+  await settleControls(); dockState = await dockLayout();
+  assert.equal(dockState.width, 48, 'Idle dock leaves only the handle hit area');
+  assert.ok(dockState.leftInert && dockState.rightInert, 'Both action groups are inert when collapsed');
+  assert.equal(dockState.right, dockState.edgeRight, 'Collapse stays anchored to the right edge');
+  assert.equal(desktopInputs.length, inputsBeforeCollapse, 'Idle collapse sends no remote input');
+  await clickControl('display-controls-move'); await settleControls();
+  assert.equal((await dockLayout()).expanded, true, 'Clicking the remaining handle reveals actions');
+  assert.equal((await dockLayout()).side, 'right', 'Wake click does not change the docking side');
+  await clickControl('display-controls-move'); await settleControls();
+  assert.equal((await dockLayout()).expanded, false, 'Click can also collapse the dock explicitly');
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+  await settleControls();
+  assert.equal((await dockLayout()).side, 'left', 'Keyboard placement also expands and changes the action side');
+  await pause(3300);
+  assert.equal((await dockLayout()).expanded, true, 'Keyboard focus prevents controls disappearing mid-operation');
+  await clickControl('display-controls-move');
+  await pause(70);
+  // Sample at pointer delivery, not before a CDP round trip during the animation.
+  await evaluate(`document.getElementById('display-controls-move').addEventListener('pointerdown', event => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    window.gripAtPress = rect.x + rect.width / 2;
+  }, { capture: true, once: true })`);
+  const movingGrip = await controlCenter('display-controls-move');
+  await command('Input.dispatchMouseEvent', {type:'mousePressed',...movingGrip,button:'left',buttons:1,clickCount:1});
+  const gripAtPress = await evaluate('window.gripAtPress');
+  const frozenGrip = await controlCenter('display-controls-move');
+  await pause(160);
+  const heldGrip = await controlCenter('display-controls-move');
+  assert.ok(Number.isFinite(gripAtPress) && Math.abs(heldGrip.x-frozenGrip.x)<1 && Math.abs(frozenGrip.x-gripAtPress)<3,
+    `Grabbing during collapse freezes the handle without a jump: ${JSON.stringify({gripAtPress, frozenGrip, heldGrip})}`);
+  await command('Input.dispatchMouseEvent', {type:'mouseMoved',x:heldGrip.x+80,y:heldGrip.y,button:'left',buttons:1});
+  await command('Input.dispatchMouseEvent', {type:'mouseReleased',x:heldGrip.x+80,y:heldGrip.y,button:'left',buttons:0,clickCount:1});
+  await settleControls();
+  assert.equal((await dockLayout()).expanded, true, 'An interrupted collapse can finish as an expanded dock');
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+  assert.equal(await evaluate(`JSON.parse(localStorage.getItem('wheelplay.displayControls')).side`), 'right', 'Focused handle supports keyboard placement');
+  await settleControls();
+  for (const size of [{width:390,height:844},{width:844,height:390}]) {
+    await command('Emulation.setDeviceMetricsOverride', {...size, deviceScaleFactor:2, mobile:true});
+    await pause(100);
+    const onScreen = await evaluate(`(() => { const r=document.getElementById('display-controls').getBoundingClientRect(); return r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight; })()`);
+    assert.equal(onScreen, true, 'Dock stays visible after rotation');
+  }
+  // A collapsed handle can be dragged directly; release expands at the new edge.
+  await evaluate(`document.getElementById('display-controls-move').blur()`);
+  await wait(`document.getElementById('display-controls-move').getAttribute('aria-expanded')==='false'`);
+  await settleControls();
+  const touchGrip = await controlCenter('display-controls-move');
+  await command('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[{...touchGrip,id:1}] });
+  await command('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:[{x:25,y:180,id:1}] });
+  await command('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+  assert.equal(await evaluate(`JSON.parse(localStorage.getItem('wheelplay.displayControls')).side`), 'left', 'Touch can move the same dock');
+  await settleControls(); dockState = await dockLayout();
+  assert.ok(dockState.expanded && dockState.backX < dockState.gripX, 'Touch drag wakes the left action pair');
+  await command('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await clickControl('display-controls-move');
+  assert.equal((await dockLayout()).width, 48, 'Reduced motion collapses immediately');
+  await clickControl('display-controls-move');
+  assert.equal((await dockLayout()).width, 148, 'Reduced motion reveals immediately');
+  await command('Emulation.setEmulatedMedia', {features:[]});
+  await command('Emulation.clearDeviceMetricsOverride');
+  status({ backButton: false });
+  await wait(`document.getElementById('display-controls').hidden`);
+  status({ backButton: true, inputReady: false });
+  await wait(`!document.getElementById('display-controls').hidden && document.getElementById('desktop-back').disabled`);
+  await clickControl('display-settings');
+  await wait(`document.getElementById('settings-dialog').open`);
+  await clickControl('settings-close');
+  const previousSourceControl = media.sourceControl;
+  status({ backButton: false, sourceControl: { version: 1, revision: 90, activeId: 'android-desktop',
+    activeName: 'Desktop', selectedId: 'android-desktop', phase: 'running', cleanup: 'released', action: 'stop' } });
+  await wait(`!document.getElementById('display-controls').hidden && document.getElementById('desktop-back').hidden`);
+  await clickControl('display-settings');
+  await wait(`document.getElementById('settings-dialog').open`);
+  await clickControl('settings-close');
+  // Browser-owned launcher survives an empty task stack without recreating the stream.
+  const desktopConnections = connections;
+  status({ backButton: true, inputReady: true, desktop: { generation: 90, idle: false, switching: false, selected: 'music/.Main' } });
+  await wait(`!document.getElementById('desktop-apps').hidden`);
+  await clickControl('desktop-apps');
+  await wait(`document.getElementById('desktop-apps-dialog').open && document.querySelectorAll('.desktop-app').length===2`);
+  const pickerInputs = touches.length + desktopInputs.length;
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', x: 5, y: 5, button: 'left', buttons: 1, clickCount: 1 });
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', buttons: 0, clickCount: 1 });
+  assert.equal(touches.length + desktopInputs.length, pickerInputs, 'Application picker blocks remote input');
+  await evaluate(`document.getElementById('desktop-apps-search').value='maps';document.getElementById('desktop-apps-search').dispatchEvent(new Event('input'))`);
+  assert.equal(await evaluate(`document.querySelectorAll('.desktop-app').length`), 1);
+  await clickControl('desktop-apps-close');
+  status({ inputReady: false, desktop: { ...media.desktop, idle: true } });
+  await wait(`document.getElementById('desktop-apps-dialog').open && !document.getElementById('desktop-idle').hidden`);
+  await clickControl('desktop-apps-close');
+  status(); await pause(100);
+  assert.equal(await evaluate(`document.getElementById('desktop-apps-dialog').open`), false, 'Dismissed idle picker does not reopen every heartbeat');
+  assert.equal(await evaluate(`document.getElementById('desktop-back').disabled`), true);
+  await clickControl('desktop-idle-open');
+  await wait(`!document.getElementById('desktop-apps-reopen').disabled`);
+  desktopLaunchFails = true;
+  await clickControl('desktop-apps-reopen');
+  await wait(`document.getElementById('desktop-apps-message').textContent.includes('无法打开')`);
+  assert.equal(await evaluate(`document.getElementById('desktop-apps-dialog').open`), true);
+  desktopLaunchFails = false;
+  await clickControl('desktop-apps-reopen');
+  await wait(`!document.getElementById('desktop-apps-dialog').open && document.getElementById('desktop-idle').hidden`);
+  assert.equal(desktopActions.at(-1).component, 'music/.Main');
+  assert.equal(connections, desktopConnections, 'App recovery keeps the existing connection');
+  status({ desktop: null });
+  status({ sourceControl: previousSourceControl });
+  status({ backButton: false, inputReady: true });
+  await wait(showing);
   status({ pointerInput: false, keyboardInput: false, maxTouchContacts: 2 });
   await pause(100);
   await evaluate(`window.overlayFlashes=0;new MutationObserver(()=>{if(!document.getElementById('waiting').hidden)overlayFlashes++}).observe(document.getElementById('waiting'),{attributes:true,attributeFilter:['hidden']})`);
@@ -469,9 +697,25 @@ try {
   await pause(100);
   assert.deepEqual(desktopInputs.slice(inputsAfterResize).map(e => [e.buttons,e.videoEpoch]), [[1,2],[0,2]],
     'A fresh press must work after the cancelled drag is released');
+  status({ pointerInput: false, keyboardInput: false, maxTouchContacts: 2 });
+  await pause(100);
+  await touch('pointerdown');
+  for (let attempt = 0; !touches.at(-1)?.contacts.some(p => p.down) && attempt < 100; attempt++) await pause(10);
+  assert.ok(touches.at(-1)?.contacts.some(p => p.down), 'Finger is down before layout changes');
   status({ videoEpoch: 3, width: 180, height: 320 }); frame(3);
   await wait(`(${showing}) && [...document.querySelectorAll('#screen,#screen-next,#screen-third')].find(image=>!image.hidden)?.naturalWidth === 180`);
   assert.equal(await evaluate(`[...document.querySelectorAll('#screen,#screen-next,#screen-third')].find(image=>!image.hidden).naturalWidth`), 180);
+  const touchesAfterResize = touches.length;
+  await command('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 130, y: 110, id: 1 }] });
+  await touch('pointerup'); await pause(100);
+  assert.equal(touches.length, touchesAfterResize, 'Held finger must not resume or click in the new layout');
+  // Portrait content is letterboxed; touch its center for a new gesture.
+  const contentCenter = await evaluate(`(()=>{const r=document.getElementById('touch-surface').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+  await command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...contentCenter, id: 2 }] });
+  await touch('pointerup');
+  for (let attempt = 0; touches.length < touchesAfterResize + 2 && attempt < 100; attempt++) await pause(10);
+  assert.equal(touches.length, touchesAfterResize + 2, 'A fresh gesture works at the new resolution');
+  assert.ok(touches.slice(touchesAfterResize).every(message => message.videoEpoch === 3));
   viewer.close();
   for (let attempt = 0; connections < 2 && attempt < 100; attempt++) await pause(50);
   assert.equal(connections, 2);
@@ -566,8 +810,8 @@ try {
       'OEM debug toggle, top-right position, contrast over white video and touch passthrough',
       'OEM settings centered modal, focus, input isolation and Escape', 'five-touch source', 'read-only source', 'WebP capability probe', 'WebP touch with zoom compensation', 'JPEG fallback after corrupt WebP', 'two-image pipeline with exact ACKs',
       'decode without overlay flashes', 'gap releases touch', 'deadline without status', 'cancelled deadline',
-      'same-size rebuild', 'cancelled mouse drag cannot cross video epochs', 'old frame rejection', 'rotation', 'real socket reconnect', 'native browser Media Session metadata and cover',
-      'media action roundtrip', 'desktop right drag, scroll and versioned keyboard', 'desktop blur releases modifiers', 'manual resize prompt, dismissal, input isolation and reconnect action', 'phone-authoritative pause', 'capability-gated seek and final drag position', 'media cleanup and retired callback isolation'] }, null, 2));
+      'same-size rebuild', 'cancelled mouse drag cannot cross video epochs', 'held finger cannot cross layout changes', 'old frame rejection', 'rotation', 'real socket reconnect', 'native browser Media Session metadata and cover',
+      'media action roundtrip', 'desktop right drag, scroll and versioned keyboard', 'desktop blur releases modifiers', 'application picker, idle recovery, search, launch retry and connection preservation', 'desktop dock Back, local settings, focus restoration, input isolation, mouse/touch drag, keyboard placement, mirrored action pairs, idle collapse, handle wake, modal/focus preservation, reduced motion, rotation and unavailable-input settings', 'manual resize prompt, dismissal, input isolation and reconnect action', 'phone-authoritative pause', 'capability-gated seek and final drag position', 'media cleanup and retired callback isolation'] }, null, 2));
   }
 } finally {
   devtools?.close(); browser.kill('SIGTERM');

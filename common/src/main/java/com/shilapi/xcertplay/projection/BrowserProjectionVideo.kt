@@ -22,10 +22,11 @@ import java.util.concurrent.atomic.AtomicReference
 internal class BrowserProjectionVideo(
     context: Context, val width: Int, val height: Int,
     private val kind: VideoIngressKind,
+    activateImmediately: Boolean = true,
 ) : ProjectionVideoOutput {
     private val app = context.applicationContext
     private val closed = AtomicBoolean()
-    private var generation = -1L
+    @Volatile private var generation = -1L
     private val encoded = WebVideoSource(StreamTechnology.WEBRTC)
     private var offscreen: OffscreenVideoOutput? = null
     private var decoder: AndroidMediaSink? = null
@@ -36,8 +37,10 @@ internal class BrowserProjectionVideo(
     private var hadViewer = false
     private var lastImageOptions: ImageEncodingOptions? = null
     @Volatile private var published = false
-    override val hasFrame get() = !closed.get() && offscreen?.hasFrame == true
-    override val hasPublishedFrame get() = !closed.get() && published
+    // Accepting compressed bytes does not prove the local decoder can render them.
+    // Direct WebRTC counts only after the browser acknowledges displayed output.
+    override val hasFrame get() = !closed.get() && (offscreen?.hasFrame == true || !encoded.jpegNeeded)
+    override val hasPublishedFrame get() = !closed.get() && (published || !encoded.jpegNeeded)
     private var configured = false
     private var revision = 0L
 
@@ -45,11 +48,11 @@ internal class BrowserProjectionVideo(
         require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= 8_388_608)
         try {
             if (kind != VideoIngressKind.FRAMEBUFFER) offscreen = OffscreenVideoOutput(width, height,
-                wanted = { !closed.get() && WebSession.hasViewer && (kind != VideoIngressKind.ENCODED || encoded.jpegNeeded) },
+                wanted = { generation >= 0 && !closed.get() && WebSession.hasViewer && (kind != VideoIngressKind.ENCODED || encoded.jpegNeeded) },
                 encoding = { AirPlayPersistence.imageEncoding(app, WebSession.imageFormat) },
                 intervalMillis = { 1000L / AirPlayPersistence.loadBrowserImageFps(app) },
                 publish = { bytes, format, quality ->
-                    if (!closed.get()) {
+                    if (generation >= 0 && !closed.get()) {
                         WebSession.setVideoActive(generation, true)
                         WebSession.publish(generation, bytes, format, quality)
                         published = true
@@ -58,8 +61,8 @@ internal class BrowserProjectionVideo(
                 })
             if (kind == VideoIngressKind.ENCODED) decoder = AndroidMediaSink(
                 surface = offscreen!!.surface, videoWidth = width, videoHeight = height, encodedVideo = encoded)
-            generation = WebSession.beginVideo(width, height)
-            if (kind == VideoIngressKind.ENCODED) WebSession.attachVideoSource(generation, encoded)
+            require(activateImmediately || kind != VideoIngressKind.FRAMEBUFFER) { "Framebuffer outputs cannot be staged" }
+            if (activateImmediately) activate()
             if (kind == VideoIngressKind.FRAMEBUFFER) images.scheduleWithFixedDelay({
                 if (!closed.get()) {
                     val next = pending.getAndSet(null)
@@ -90,6 +93,13 @@ internal class BrowserProjectionVideo(
         }
     }
 
+    @Synchronized override fun activate() {
+        check(!closed.get())
+        if (generation >= 0) return
+        generation = WebSession.beginVideo(width, height)
+        if (kind == VideoIngressKind.ENCODED) WebSession.attachVideoSource(generation, encoded)
+    }
+
     override val surface: Surface get() {
         check(kind == VideoIngressKind.SURFACE && !closed.get())
         return offscreen!!.surface
@@ -104,11 +114,12 @@ internal class BrowserProjectionVideo(
         return ++revision
     }
     @Synchronized override fun frame(formatRevision: Long, frame: CompressedVideoFrame, ptsUs: Long): Boolean {
-        if (closed.get() || !configured || formatRevision != revision) return false
+        if (closed.get() || generation < 0 || !configured || formatRevision != revision) return false
         decoder!!.onVideoFrame(0, frame, ptsUs, System.nanoTime(), 0)
         WebSession.setVideoActive(generation, true)
         return true
     }
+    fun setProcessorName(name: String) = encoded.setProcessorName(name)
     override fun framebuffer(snapshot: ProjectionFramebuffer.Snapshot): Boolean {
         if (closed.get() || kind != VideoIngressKind.FRAMEBUFFER) return false
         require(snapshot.width == width && snapshot.height == height && snapshot.argb.size == width * height)
@@ -117,7 +128,7 @@ internal class BrowserProjectionVideo(
         return true
     }
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        synchronized(this) { if (!closed.compareAndSet(false, true)) return }
         images.shutdownNow()
         check(images.awaitTermination(5, TimeUnit.SECONDS)) { "Image producer did not stop" }
         pending.set(null)

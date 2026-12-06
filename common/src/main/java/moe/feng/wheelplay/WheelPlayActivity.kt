@@ -488,6 +488,11 @@ class WheelPlayActivity : AppCompatActivity() {
                 }
             }
             UiAction.DESKTOP_DISPLAY -> configureDesktopDisplay()
+            UiAction.DESKTOP_SYSTEM_NAVIGATION -> desktopProvider().configureSystemNavigation(argument.toBoolean())
+            UiAction.DESKTOP_ADAPTIVE -> {
+                settingsModel.toggle(ToggleSetting.ADAPTIVE_SIZE, argument == "true")
+                refreshUiState()
+            }
             UiAction.DESKTOP_SHIZUKU -> openSystem(packageManager.getLaunchIntentForPackage(ShizukuDesktopBackend.PACKAGE)
                 ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
             UiAction.DESKTOP_AUTHORIZE -> runCatching {
@@ -515,6 +520,7 @@ class WheelPlayActivity : AppCompatActivity() {
     private fun refreshUiState() {
         val desktop = desktopProvider()
         val desktopState = desktop.probe()
+        val desktopDependency = desktop.dependencyStatus()
         val state = projectionSessions.stateSnapshot()
         val active = projectionSessions.snapshot()
         val running = projectionSessions.hasSession()
@@ -629,9 +635,15 @@ class WheelPlayActivity : AppCompatActivity() {
                 }, carPlayRunning = carPlayRunning, carPlayEnabled = setupError == null && !WheelPlayBootstrap.importing,
                 phone = selectedPhoneName(), setupError = setupError,
                 hotspotHint = if (carHotspotOff()) getString(UiR.string.hotspot_disabled_hint, AirPlayPersistence.loadManualHotspotSsid(this)) else null,
-                desktopStatus = if (desktop.preparing) getString(UiR.string.desktop_preparing) else (desktopState as? SourceAvailability.Unavailable)?.reason ?: desktop.lastFailure ?: getString(UiR.string.desktop_ready),
+                desktopStatus = if (desktop.preparing) getString(UiR.string.desktop_preparing) else (desktopDependency as? SourceAvailability.Unavailable)?.reason ?: desktop.lastFailure ?: getString(UiR.string.desktop_ready),
                 desktopEnabled = !desktop.preparing && desktopState is SourceAvailability.Ready && active?.descriptor?.id != ProjectionSourceIds.ANDROID_DESKTOP,
-                desktopDisplay = getString(UiR.string.desktop_display_summary, config.width, config.height, config.dpi), desktopApp = desktop.selectedApp(),
+                desktopDisplay = getString(UiR.string.desktop_display_summary, config.width, config.height, config.dpi), desktopApp = desktop.selectedApp(), desktopAppSwitching = desktop.switchingApp(),
+                desktopAdaptive = AirPlayPersistence.loadAdaptiveBrowserSize(this),
+                desktopSystemNavigation = desktop.systemNavigation(),
+                desktopSystemNavigationSupported = DesktopDisplayFlags.supportsSystemDecorations(Build.VERSION.SDK_INT),
+                desktopPermissionReady = desktopDependency is SourceAvailability.Ready,
+                desktopCurrentSize = if (active?.descriptor?.id == ProjectionSourceIds.ANDROID_DESKTOP && WebSession.videoActive)
+                    WebSession.mediaSnapshot().let { getString(UiR.string.desktop_current_size, it.width, it.height) } else null,
             ),
         )
     }
@@ -857,13 +869,24 @@ class WheelPlayActivity : AppCompatActivity() {
     }
 
     private fun chooseDesktopApp() {
-        val apps = packageManager.queryIntentActivities(AndroidDesktopSource.launcherIntent(), 0)
-            .filter { it.activityInfo.isDesktopLaunchable }.distinctBy { it.activityInfo.desktopComponent }
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
-        if (apps.isEmpty()) { toast(getString(UiR.string.desktop_no_apps)); return }
-        dialogs.choices(getString(UiR.string.desktop_choose_app), apps.map { "${it.loadLabel(packageManager)} (${it.activityInfo.packageName})" }) { index ->
-            runCatching { desktopProvider().selectApp(apps[index].activityInfo.desktopComponent.flattenToString()) }
-                .onFailure { toast(getString(UiR.string.desktop_choose_app)) }
+        val selected = desktopProvider().selectedApp()
+        dialogs.desktopApps(getString(UiR.string.desktop_app_picker_title), selected, load = {
+            val collator = java.text.Collator.getInstance()
+            packageManager.queryIntentActivities(AndroidDesktopSource.launcherIntent(), 0)
+                .filter { it.activityInfo.isDesktopLaunchable }.distinctBy { it.activityInfo.desktopComponent }
+                .map { DesktopAppOption(it.activityInfo.desktopComponent.flattenToString(),
+                    it.loadLabel(packageManager).toString(), it.activityInfo.packageName) }
+                .sortedWith(compareBy<DesktopAppOption> { it.component != selected }
+                    .thenComparator { a, b -> collator.compare(a.label, b.label) }.thenBy { it.component })
+        }) { component ->
+            runCatching { desktopProvider().selectApp(component) }
+                .onSuccess { pending -> pending.whenComplete { _, error -> runOnUiThread {
+                    if (!isDestroyed) {
+                        if (error != null) toast(getString(UiR.string.desktop_app_switch_failed))
+                        refreshUiState()
+                    }
+                } } }
+                .onFailure { toast(getString(UiR.string.desktop_app_unavailable)) }
             refreshUiState()
         }
     }

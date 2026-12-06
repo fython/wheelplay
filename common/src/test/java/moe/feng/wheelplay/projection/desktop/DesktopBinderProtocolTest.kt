@@ -30,6 +30,9 @@ class DesktopBinderProtocolTest {
         var frame: DesktopTouchFrame? = null
         var omitStatus = false
         var backCalls = 0
+        var resizeCalls = 0
+        var launched: String? = null
+        var rewriteResize: (DesktopSessionState) -> Unit = {}
         var inputEpoch = 0
         var touchFlags = 0
         var touchReplyWasNull = false
@@ -57,6 +60,24 @@ class DesktopBinderProtocolTest {
             }
         }
         override fun touch(token: String, frame: DesktopTouchFrame) { this.frame = frame }
+        override fun resize(token: String, layout: Int, inputEpoch: Int, surface: Surface, width: Int, height: Int, dpi: Int): DesktopStateResult {
+            resizeCalls++
+            assertEquals(actual!!.layoutRevision, layout)
+            assertEquals(this.inputEpoch + 1, inputEpoch)
+            this.inputEpoch = inputEpoch
+            config = DesktopDisplayConfig(width, height, dpi)
+            actual = DesktopDisplayInfo().apply {
+                displayId = 42; this.width = width; this.height = height; this.dpi = config!!.dpi; layoutRevision = layout + 1
+            }
+            return snapshot().also { it.state?.let(rewriteResize) }
+        }
+        override fun launchApp(token: String, layout: Int, inputEpoch: Int, component: String): DesktopStatus {
+            assertEquals(actual!!.layoutRevision, layout)
+            assertEquals(this.inputEpoch + 1, inputEpoch)
+            this.inputEpoch = inputEpoch
+            launched = component
+            return status
+        }
         override fun back(token: String, layout: Int, inputEpoch: Int): DesktopStatus {
             assertEquals(this.inputEpoch + 1, inputEpoch)
             this.inputEpoch = inputEpoch
@@ -70,7 +91,10 @@ class DesktopBinderProtocolTest {
                 inputEpoch = this@Helper.inputEpoch; display = actual
             }
         }
-        override fun healthy(token: String, layout: Int): DesktopStateResult { healthCalls++; return snapshot() }
+        override fun healthy(token: String, layout: Int): DesktopStateResult {
+            actual?.let { assertEquals(it.layoutRevision, layout) }
+            healthCalls++; return snapshot()
+        }
         override fun getState(token: String) = snapshot()
         override fun cancelInput(token: String, layout: Int, inputEpoch: Int): DesktopStatus {
             assertEquals(this.inputEpoch + 1, inputEpoch); this.inputEpoch = inputEpoch; return status
@@ -184,6 +208,28 @@ class DesktopBinderProtocolTest {
         return ShizukuDesktopBackend.Connection(proxy, {}, sessionFeatures = sessionFeatures).apply { handshake() }
     }
 
+    @Test fun systemDecorationsAreOptInAndRequiredOnlyWhenRequested() {
+        val surface = Surface(SurfaceTexture(0))
+        try {
+            for (show in listOf(false, true)) {
+                val helper = Helper()
+                val connection = connect(helper)
+                connection.start(surface, "test.app/.Main", DesktopDisplayConfig(), systemDecorations = show)
+                assertEquals(show, helper.enabled and DesktopFeatures.SYSTEM_DECORATIONS != 0L)
+                connection.resize(surface, DesktopDisplayConfig(1080, 1920, 160))
+                assertEquals(show, connection.healthy().enabledFeatures and DesktopFeatures.SYSTEM_DECORATIONS != 0L)
+            }
+            val old = Helper().apply { offered = offered and DesktopFeatures.SYSTEM_DECORATIONS.inv() }
+            val connection = connect(old)
+            assertEquals(DesktopErrorCode.UNSUPPORTED_CAPABILITY, assertThrows(DesktopException::class.java) {
+                connection.start(surface, "test.app/.Main", DesktopDisplayConfig(), systemDecorations = true)
+            }.category)
+            assertNull(old.config) // Reject before starting a display instead of silently ignoring the setting.
+            connection.start(surface, "test.app/.Main", DesktopDisplayConfig())
+            assertEquals(0L, old.enabled and DesktopFeatures.SYSTEM_DECORATIONS)
+        } finally { surface.release() }
+    }
+
     @Test fun generatedProxyTransportsHandshakeDisplaySettingsTouchAndCodedFailures() {
         val helper = Helper()
         val connection = connect(helper)
@@ -276,6 +322,97 @@ class DesktopBinderProtocolTest {
         try {
             assertEquals(DesktopErrorCode.PROTOCOL_MISMATCH, assertThrows(DesktopException::class.java) {
                 connection.start(surface, "test.app/.Main", DesktopDisplayConfig())
+            }.category)
+        } finally { surface.release() }
+    }
+
+    @Test fun appSwitchUsesExistingDisplayAndFailedLaunchStillAdvancesInputEpoch() {
+        val helper = Helper(); val connection = connect(helper)
+        val surface = Surface(SurfaceTexture(0))
+        try {
+            connection.start(surface, "app/.Main", DesktopDisplayConfig())
+            val display = connection.state().display
+            assertTrue(connection.supportsAppLaunch)
+            connection.launchApp("other/.Main")
+            assertEquals("other/.Main", helper.launched)
+            assertEquals(display, connection.healthy().display)
+            assertEquals(1, connection.state().inputEpoch)
+            helper.status = DesktopStatus(DesktopErrorCode.APP_UNAVAILABLE.wire, "Unavailable")
+            assertEquals(DesktopErrorCode.APP_UNAVAILABLE, assertThrows(DesktopException::class.java) {
+                connection.launchApp("missing/.Main")
+            }.category)
+            helper.status = DesktopStatus.OK
+            connection.touch(emptyList())
+            assertEquals(2, helper.frame!!.inputEpoch)
+            assertEquals(2, connection.healthy().inputEpoch)
+            connection.resize(surface, DesktopDisplayConfig(1920, 1080))
+            connection.launchApp("app/.Main")
+            assertEquals(4, connection.healthy().inputEpoch)
+            assertEquals(42, connection.state().display!!.displayId)
+        } finally { surface.release() }
+    }
+
+    @Test fun appSwitchRejectsMissingCapabilityBeforeSending() {
+        val helper = Helper(); val connection = connect(helper, DesktopFeatures.REQUIRED)
+        val surface = Surface(SurfaceTexture(0))
+        try {
+            connection.start(surface, "app/.Main", DesktopDisplayConfig())
+            assertFalse(connection.supportsAppLaunch)
+            assertThrows(DesktopException::class.java) { connection.launchApp("other/.Main") }
+            assertNull(helper.launched)
+            assertEquals(0, helper.inputEpoch)
+        } finally { surface.release() }
+    }
+
+    @Test fun resizeChangesDpiAndAdvancesBothInputAndLayoutAcrossGeneratedBinder() {
+        val helper = Helper(); val connection = connect(helper)
+        val first = Surface(SurfaceTexture(0)); val second = Surface(SurfaceTexture(0))
+        try {
+            assertTrue(connection.supportsResize)
+            connection.start(first, "app/.Main", DesktopDisplayConfig(1280, 720, 240))
+            val resized = connection.resize(second, DesktopDisplayConfig(1920, 1080, 320))
+            assertEquals(42, resized.displayId); assertEquals(2, resized.layoutRevision)
+            assertEquals(320, resized.dpi); assertEquals(1920, resized.width)
+            connection.touch(listOf(ProjectionContact(0, 1.0, 1.0, true)))
+            assertEquals(2, helper.frame!!.layout); assertEquals(1, helper.frame!!.inputEpoch)
+            connection.back(); connection.cancelInput()
+            assertEquals(3, connection.healthy().inputEpoch)
+            assertEquals(resized, connection.state().display)
+        } finally { first.release(); second.release() }
+    }
+
+    @Test fun resizeRejectsMissingCapabilityBeforeSending() {
+        val helper = Helper(); val connection = connect(helper, DesktopFeatures.REQUIRED)
+        val surface = Surface(SurfaceTexture(0))
+        try {
+            connection.start(surface, "app/.Main", DesktopDisplayConfig())
+            assertFalse(connection.supportsResize)
+            assertEquals(DesktopErrorCode.UNSUPPORTED_CAPABILITY, assertThrows(DesktopException::class.java) {
+                connection.resize(surface, DesktopDisplayConfig(1920, 1080))
+            }.category)
+            assertEquals(0, helper.resizeCalls)
+        } finally { surface.release() }
+    }
+
+    @Test fun resizeRejectsUnconfirmedLayoutEpochDisplayAndMissingState() {
+        val changes: List<(DesktopSessionState) -> Unit> = listOf(
+            { it.display!!.displayId = 43 }, { it.display!!.layoutRevision = 1 },
+            { it.display!!.width = 1280 }, { it.display!!.dpi = 240 },
+            { it.inputEpoch = 0 }, { it.phase = DesktopSessionState.FAILED }, { it.display = null },
+        )
+        val surface = Surface(SurfaceTexture(0))
+        try {
+            for (change in changes) {
+                val helper = Helper(); val connection = connect(helper)
+                connection.start(surface, "app/.Main", DesktopDisplayConfig())
+                helper.rewriteResize = change
+                assertThrows(DesktopException::class.java) { connection.resize(surface, DesktopDisplayConfig(1920, 1080)) }
+            }
+            val helper = Helper(); val connection = connect(helper)
+            connection.start(surface, "app/.Main", DesktopDisplayConfig())
+            helper.omitState = true
+            assertEquals(DesktopErrorCode.PROTOCOL_MISMATCH, assertThrows(DesktopException::class.java) {
+                connection.resize(surface, DesktopDisplayConfig(1920, 1080))
             }.category)
         } finally { surface.release() }
     }

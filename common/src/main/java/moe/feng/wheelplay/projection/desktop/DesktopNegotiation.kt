@@ -47,9 +47,9 @@ internal fun DesktopStatus?.checkSuccess() {
     status.throwIfError()
 }
 
-internal fun DesktopDisplayInfo.validate(config: DesktopDisplayConfig) {
+internal fun DesktopDisplayInfo.validate(config: DesktopDisplayConfig, revision: Int = DesktopProtocol.LAYOUT) {
     desktopCheck(displayId > 0 && width == config.width && height == config.height && dpi == config.dpi &&
-        rotation == 0 && layoutRevision == DesktopProtocol.LAYOUT, DesktopErrorCode.LAYOUT_CHANGED) {
+        rotation == 0 && layoutRevision == revision, DesktopErrorCode.LAYOUT_CHANGED) {
         "Unexpected actual desktop layout: $this"
     }
 }

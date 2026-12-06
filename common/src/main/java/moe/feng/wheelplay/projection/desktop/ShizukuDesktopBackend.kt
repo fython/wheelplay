@@ -120,6 +120,11 @@ internal class ShizukuDesktopBackend(private val context: Context) : DesktopBack
         private lateinit var info: DesktopServiceInfo
         private var actual: DesktopDisplayInfo? = null
         private var enabledFeatures = 0L
+        override val supportsResize get() =
+            (if (started) enabledFeatures else info.enabledFeatures) and DesktopFeatures.RESIZE_DISPLAY != 0L
+        override val supportsAppLaunch get() =
+            (if (started) enabledFeatures else info.enabledFeatures) and DesktopFeatures.LAUNCH_APP != 0L
+        private val layout get() = actual?.layoutRevision ?: DesktopProtocol.LAYOUT
         override val uid get() = info.uid
         override lateinit var capabilities: ProjectionCapabilities
             private set
@@ -133,19 +138,24 @@ internal class ShizukuDesktopBackend(private val context: Context) : DesktopBack
                 capabilities = DesktopFeatures.projection(info.enabledFeatures, info.maxTouchContacts)
             }
         }
-        override fun start(surface: Surface, component: String, config: DesktopDisplayConfig): DesktopDisplayInfo {
+        override fun start(surface: Surface, component: String, config: DesktopDisplayConfig, systemDecorations: Boolean): DesktopDisplayInfo {
             check(!closed && !started)
             desktopCheck(info.accepts(config), DesktopErrorCode.INVALID_ARGUMENT) { "Display configuration exceeds helper limits" }
+            val requested = if (systemDecorations) sessionFeatures or DesktopFeatures.SYSTEM_DECORATIONS
+                else sessionFeatures and DesktopFeatures.SYSTEM_DECORATIONS.inv()
+            val required = if (systemDecorations) requiredFeatures or DesktopFeatures.SYSTEM_DECORATIONS else requiredFeatures
+            desktopCheck(requested and required == required && info.enabledFeatures and required == required,
+                DesktopErrorCode.UNSUPPORTED_CAPABILITY) { "Requested desktop session features unavailable" }
             started = true
             return desktopRemoteCall {
                 val request = DesktopStartConfig().apply {
                     this.component = component; width = config.width; height = config.height; dpi = config.dpi
-                    requestedFeatures = sessionFeatures; requiredFeatures = this@Connection.requiredFeatures
+                    requestedFeatures = requested; requiredFeatures = required
                 }
                 val reply = service.start(token, owner, surface, request)
                 reply.status.checkSuccess()
-                desktopCheck(reply.enabledFeatures and (info.enabledFeatures and sessionFeatures) == reply.enabledFeatures &&
-                    reply.enabledFeatures and (requiredFeatures or DesktopFeatures.REQUIRED) == (requiredFeatures or DesktopFeatures.REQUIRED),
+                desktopCheck(reply.enabledFeatures and (info.enabledFeatures and requested) == reply.enabledFeatures &&
+                    reply.enabledFeatures and (required or DesktopFeatures.REQUIRED) == (required or DesktopFeatures.REQUIRED),
                     DesktopErrorCode.PROTOCOL_MISMATCH) { "Invalid enabled session features" }
                 val actual = reply.display ?: throw DesktopException(DesktopErrorCode.PROTOCOL_MISMATCH, "Missing display info")
                 actual.validate(config)
@@ -159,18 +169,46 @@ internal class ShizukuDesktopBackend(private val context: Context) : DesktopBack
             check(!closed)
             desktopCheck(capabilities.maxTouchContacts > 0, DesktopErrorCode.UNSUPPORTED_CAPABILITY) { "Touch was not negotiated" }
             desktopCheck(contacts.size <= capabilities.maxTouchContacts, DesktopErrorCode.INVALID_ARGUMENT) { "Too many contacts" }
-            desktopRemoteCall { service.touch(token, DesktopTouchFrame.from(contacts, inputEpoch)) }
+            desktopRemoteCall { service.touch(token, DesktopTouchFrame.from(contacts, inputEpoch, layout)) }
+        }
+        override fun resize(surface: Surface, config: DesktopDisplayConfig): DesktopDisplayInfo {
+            check(!closed && started)
+            desktopCheck(supportsResize, DesktopErrorCode.UNSUPPORTED_CAPABILITY) { "Display resizing was not negotiated" }
+            val previous = checkNotNull(actual)
+            desktopCheck(info.accepts(config),
+                DesktopErrorCode.INVALID_ARGUMENT) { "Resize exceeds helper limits" }
+            val revision = Math.incrementExact(layout)
+            inputEpoch = Math.incrementExact(inputEpoch)
+            return desktopRemoteCall {
+                val reply = service.resize(token, previous.layoutRevision, inputEpoch, surface, config.width, config.height, config.dpi)
+                reply.status.checkSuccess()
+                val state = reply.state ?: throw DesktopException(DesktopErrorCode.PROTOCOL_MISMATCH, "Resize omitted state")
+                state.failure?.throwIfError()
+                desktopCheck(state.phase == DesktopSessionState.RUNNING && state.inputEpoch == inputEpoch &&
+                    state.enabledFeatures == enabledFeatures, DesktopErrorCode.PROTOCOL_MISMATCH) { "Invalid resized state" }
+                val display = state.display ?: throw DesktopException(DesktopErrorCode.PROTOCOL_MISMATCH, "Resize omitted display")
+                display.validate(config, revision)
+                desktopCheck(display.displayId == previous.displayId, DesktopErrorCode.LAYOUT_CHANGED) { "Resize replaced display" }
+                actual = display
+                display
+            }
         }
         override fun back() {
             check(!closed)
             desktopCheck(capabilities.backButton, DesktopErrorCode.UNSUPPORTED_CAPABILITY) { "Back was not negotiated" }
             inputEpoch = Math.incrementExact(inputEpoch)
-            desktopRemoteCall { service.back(token, DesktopProtocol.LAYOUT, inputEpoch).checkSuccess() }
+            desktopRemoteCall { service.back(token, layout, inputEpoch).checkSuccess() }
+        }
+        override fun launchApp(component: String) {
+            check(!closed && started)
+            desktopCheck(supportsAppLaunch, DesktopErrorCode.UNSUPPORTED_CAPABILITY) { "App launching was not negotiated" }
+            inputEpoch = Math.incrementExact(inputEpoch)
+            desktopRemoteCall { service.launchApp(token, layout, inputEpoch, component).checkSuccess() }
         }
         override fun cancelInput() {
             check(!closed)
             inputEpoch = Math.incrementExact(inputEpoch)
-            desktopRemoteCall { service.cancelInput(token, DesktopProtocol.LAYOUT, inputEpoch).checkSuccess() }
+            desktopRemoteCall { service.cancelInput(token, layout, inputEpoch).checkSuccess() }
         }
         private fun DesktopStateResult.checkedState(): DesktopSessionState {
             status.checkSuccess()
@@ -187,7 +225,7 @@ internal class ShizukuDesktopBackend(private val context: Context) : DesktopBack
         }
         override fun healthy(): DesktopSessionState = desktopRemoteCall {
             check(!closed)
-            service.healthy(token, DesktopProtocol.LAYOUT).checkedState().also {
+            service.healthy(token, layout).checkedState().also {
                 it.failure?.throwIfError()
                 desktopCheck(it.phase == DesktopSessionState.RUNNING, DesktopErrorCode.INVALID_STATE) { "Helper is not running" }
             }

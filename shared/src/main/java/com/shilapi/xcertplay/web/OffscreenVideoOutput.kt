@@ -27,6 +27,13 @@ class OffscreenVideoOutput(
     private val publish: (ByteArray, ImageFormat, Int) -> Unit,
     private val intervalMillis: () -> Long = { 66L },
 ) : Closeable {
+    // Allocate before starting the GL thread: a failed large allocation must not strand a
+    // consumer whose constructor never returned, especially while preparing a replacement.
+    private val pixels = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+    private val vertices = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+        put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
+    }
+    private val matrix = FloatArray(16)
     private val thread = HandlerThread("wheelplay-video").apply { start() }
     private val handler = Handler(thread.looper)
     private val closed = AtomicBoolean(false)
@@ -66,11 +73,6 @@ class OffscreenVideoOutput(
             handler.postDelayed(this, 200)
         }
     }
-    private val pixels = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
-    private val vertices = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-        put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
-    }
-    private val matrix = FloatArray(16)
 
     init {
         val ready = CountDownLatch(1)
