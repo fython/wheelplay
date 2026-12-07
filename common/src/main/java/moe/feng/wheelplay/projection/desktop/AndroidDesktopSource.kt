@@ -89,6 +89,7 @@ internal class AndroidDesktopSource(
             putInt("height", config.height)
             putInt("dpi", config.dpi)
         }
+        currentSession?.configureDisplay(config)
     }
     fun dependencyStatus() = backend.probe()
     override fun probe(): SourceAvailability {
@@ -127,7 +128,7 @@ internal class AndroidDesktopSource(
     }
 
     private inner class Session(private val connection: DesktopConnection,
-        private val savedConfig: DesktopDisplayConfig, private val systemNavigation: Boolean) : ProjectionSession {
+        savedConfig: DesktopDisplayConfig, private val systemNavigation: Boolean) : ProjectionSession {
         override val descriptor = this@AndroidDesktopSource.descriptor
         override val capabilities get() = connection.capabilities
         override val requiresVersionedInput get() = connection.supportsResize
@@ -140,6 +141,7 @@ internal class AndroidDesktopSource(
         private val preparation = Executors.newSingleThreadExecutor { Thread(it, "android-desktop-surface").apply { isDaemon = true } }
         private val outputs = CopyOnWriteArrayList<ProjectionVideoOutput>()
         private val resizeLock = Any()
+        private var manualConfig = savedConfig // Updated/read under resizeLock after construction.
         private var viewportSubscription: AutoCloseable? = null
         private var resizeTask: ScheduledFuture<*>? = null
         private var resizeInFlight = false
@@ -202,7 +204,7 @@ internal class AndroidDesktopSource(
             }
             val subscription = subscribeViewport { viewport -> synchronized(resizeLock) {
                 if (!stopped.get()) {
-                    val next = if (!adaptiveSize()) savedConfig else if (viewport != null)
+                    val next = if (!adaptiveSize()) manualConfig else if (viewport != null)
                         DesktopDisplayConfig.forViewport(viewport.width, viewport.height, DesktopDisplayConfig.dpiForScale(viewport.scale)) else desiredConfig
                     if (next != desiredConfig) {
                         desiredConfig = next
@@ -305,7 +307,18 @@ internal class AndroidDesktopSource(
             return result
         }
 
-        /** Called under resizeLock. Viewport bursts replace one pending request, never fill the IPC queue. */
+        fun configureDisplay(next: DesktopDisplayConfig) = synchronized(resizeLock) {
+            if (stopped.get()) return@synchronized
+            manualConfig = next
+            if (!adaptiveSize()) {
+                desiredConfig = next
+                // Explicitly saving again retries a failed allocation for the same size.
+                failedConfig = null
+                scheduleResize()
+            }
+        }
+
+        /** Called under resizeLock. Size changes replace one pending request, never fill the IPC queue. */
         private fun scheduleResize() {
             resizeTask?.cancel(false)
             if (stopped.get() || !started || !connection.supportsResize || resizeInFlight ||
@@ -322,9 +335,12 @@ internal class AndroidDesktopSource(
                     val candidate = try { output(requested).also { outputs.add(it) } } catch (error: Throwable) {
                         if (generateSequence(error) { it.cause }.any { it is ProjectionCleanupException }) fail(error)
                         else if (!stopped.get()) {
-                            recordFailure(error)
-                            failure = context.getString(R.string.desktop_resize_failed, config.width, config.height)
-                            synchronized(resizeLock) { failedConfig = requested; finishResize() }
+                            synchronized(resizeLock) {
+                                recordFailure(error)
+                                failure = context.getString(R.string.desktop_resize_failed, config.width, config.height)
+                                failedConfig = requested
+                                finishResize()
+                            }
                             projectionSessions.changed(this)
                         }
                         return@execute

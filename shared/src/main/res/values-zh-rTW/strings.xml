@@ -487,7 +487,7 @@
     <string name="desktop_title">Android 虛擬桌面</string>
     <string name="desktop_display_settings">虛擬螢幕設定</string>
     <string name="desktop_display_summary">畫面：%1$d × %2$d · %3$d DPI</string>
-    <string name="desktop_display_hint">儲存值在下次啟動虛擬桌面時使用。跟隨瀏覽器尺寸時，寬高作為連接前備用值，DPI 按瀏覽器縮放倍數換算；此處 DPI 僅在關閉尺寸跟隨後生效。提高解析度會增加運算和記憶體用量；提高 DPI 會放大文字和控制項。</string>
+    <string name="desktop_display_hint">關閉尺寸跟隨時，儲存寬高和 DPI 後立即調整目前投影，無需重新連接。開啟尺寸跟隨時，由瀏覽器控制尺寸和 DPI；關閉跟隨後會套用最新儲存值。提高解析度會增加運算和記憶體用量；提高 DPI 會放大文字和控制項。</string>
     <string name="desktop_width">寬度（像素）</string>
     <string name="desktop_height">高度（像素）</string>
     <string name="desktop_dpi">密度（DPI）</string>
@@ -645,7 +645,7 @@
     <string name="web_resize_review">套用新視窗尺寸</string>
     <string name="desktop_resizing">正在調整虛擬桌面尺寸…</string>
     <string name="desktop_connected_size">瀏覽器畫面已就緒 · %2$d × %3$d / %4$d dpi · 助手 UID %1$d</string>
-    <string name="desktop_resize_failed">調整尺寸失敗，保持 %1$d × %2$d。改變瀏覽器尺寸可重試。</string>
+    <string name="desktop_resize_failed">調整尺寸失敗，保持 %1$d × %2$d。再次儲存設定或改變瀏覽器尺寸可重試。</string>
     <string name="desktop_app_section">投影應用程式</string>
     <string name="desktop_app_picker_title">選擇投影應用程式</string>
     <string name="desktop_app_saved">已選應用程式</string>
@@ -655,9 +655,9 @@
     <string name="desktop_adaptive_on">跟隨瀏覽器尺寸</string>
     <string name="desktop_adaptive_off">使用固定尺寸</string>
     <string name="desktop_adaptive_on_hint">桌面尺寸和 DPI 跟隨瀏覽器。手動設定的 DPI 僅在關閉此開關後生效。</string>
-    <string name="desktop_adaptive_off_hint">桌面寬高和 DPI 保持固定。投影時關閉此開關，會恢復本次工作階段儲存的寬高和 DPI。</string>
+    <string name="desktop_adaptive_off_hint">桌面寬高和 DPI 保持固定，投影時儲存修改後立即生效。關閉尺寸跟隨時會套用最新儲存值。</string>
     <string name="desktop_default_size">預設尺寸與 DPI</string>
-    <string name="desktop_adaptive_shared_hint">與「顯示」中的自適應開關共用。修改預設尺寸與 DPI 後，下次啟動生效。</string>
+    <string name="desktop_adaptive_shared_hint">與「顯示」中的自適應開關共用。關閉後，投影時儲存的寬高和 DPI 會立即生效。</string>
     <string name="desktop_current_size">目前輸出：%1$d × %2$d</string>
     <string name="desktop_permission_section">執行權限</string>
     <string name="desktop_manage_shizuku">管理 Shizuku</string>

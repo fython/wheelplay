@@ -333,19 +333,105 @@ class DesktopResizeSessionTest {
         assertEquals(1, resized.size)
     }
 
-    @Test fun disablingAdaptiveSizingRestoresSessionSnapshotAndMissingViewportKeepsSize() {
+    @Test fun disablingAdaptiveSizingAppliesLatestSavedSettingsAndMissingViewportKeepsSize() {
         viewport = BrowserViewport(1920, 1080)
         val saved = DesktopDisplayConfig(1024, 768, 240)
         val source = source(saved); val session = start(source)
-        source.configureDisplay(DesktopDisplayConfig(800, 600))
+        val next = DesktopDisplayConfig(800, 600, 200)
+        source.configureDisplay(next)
+        assertEquals(next, source.displayConfig())
         report(null, null); Thread.sleep(150)
         assertTrue(resized.isEmpty())
         adaptive = false; report(null, null)
         await { videos.size == 2 && videos.last().active }
-        assertEquals(saved, actual)
+        assertEquals(next, actual)
         videos.last().ready(); await { session.inputReady }
         report(2560, 1440); Thread.sleep(150)
         assertEquals(1, resized.size)
+    }
+
+    @Test fun manualSizeChangesResizeTheRunningSessionAndGateInputUntilNewImage() {
+        adaptive = false
+        val source = source(); val session = start(source)
+        val next = DesktopDisplayConfig(720, 1280, 240)
+        source.configureDisplay(next)
+        await { videos.size == 2 && videos.last().active }
+        assertEquals(next, actual)
+        assertEquals(next, source.displayConfig())
+        assertEquals(1, events.count { it == "start" })
+        assertFalse("disconnect" in events)
+        assertFalse(session.inputReady)
+        assertFalse(session.touch(listOf(ProjectionContact(0, .5, .5, true))))
+        await { "close:1280" in events }
+        assertTrue(events.indexOf("resize:720") < events.indexOf("close:1280"))
+        videos.last().ready(); await { session.inputReady }
+        assertTrue(session.touch(listOf(ProjectionContact(0, .5, .5, true))))
+        await { "touch:720" in events }
+        source.configureDisplay(next); Thread.sleep(150)
+        assertEquals(1, resized.size)
+    }
+
+    @Test fun manualDpiOnlyChangeAppliesWithoutRestarting() {
+        adaptive = false
+        val source = source(); val session = start(source)
+        val next = DesktopDisplayConfig(dpi = 320)
+        source.configureDisplay(next)
+        await { videos.size == 2 && videos.last().active }
+        assertEquals(next, actual)
+        videos.last().ready(); await { session.inputReady }
+        assertEquals(1, events.count { it == "start" })
+        assertFalse("disconnect" in events)
+    }
+
+    @Test fun manualEditsCoalesceAndLatestTargetWinsDuringResize() {
+        adaptive = false
+        val source = source(); val session = start(source)
+        resizeGate = CountDownLatch(1)
+        source.configureDisplay(DesktopDisplayConfig(800, 600))
+        source.configureDisplay(DesktopDisplayConfig(1600, 900))
+        assertTrue(applying.await(2, TimeUnit.SECONDS))
+        source.configureDisplay(DesktopDisplayConfig(1920, 1080))
+        val latest = DesktopDisplayConfig(720, 1280, 240)
+        source.configureDisplay(latest)
+        resizeGate!!.countDown()
+        await { videos.size == 2 && videos.last().active }
+        videos.last().ready()
+        await { videos.size == 3 && videos.last().active }
+        assertEquals(listOf(1600, 720), resized.map { it.width })
+        assertEquals(latest, actual)
+        assertEquals(latest, source.displayConfig())
+        videos.last().ready(); await { session.inputReady }
+    }
+
+    @Test fun savingSameManualSizeRetriesPreparationFailure() {
+        adaptive = false
+        val source = source(); val session = start(source)
+        val next = DesktopDisplayConfig(1920, 1080)
+        outputFailure = true
+        source.configureDisplay(next)
+        await { source.lastError != null }
+        assertEquals(DesktopDisplayConfig(), actual)
+        assertTrue(session.inputReady)
+        assertTrue(resized.isEmpty())
+        outputFailure = false
+        source.configureDisplay(next)
+        await { videos.size == 2 && videos.last().active }
+        assertEquals(next, actual)
+        videos.last().ready(); await { session.inputReady }
+        assertNull(source.lastError)
+    }
+
+    @Test fun stopCancelsPendingManualResizeButKeepsSavedSettings() {
+        adaptive = false
+        val source = source(); val session = start(source)
+        val next = DesktopDisplayConfig(800, 600)
+        source.configureDisplay(next)
+        session.stop().get(3, TimeUnit.SECONDS)
+        Thread.sleep(150)
+        assertTrue(resized.isEmpty())
+        assertEquals(next, source.displayConfig())
+        source.configureDisplay(DesktopDisplayConfig(720, 1280))
+        assertEquals(1, videos.size)
     }
 
     @Test fun preparationFailureKeepsOldLayoutAndDoesNotRetrySameTarget() {

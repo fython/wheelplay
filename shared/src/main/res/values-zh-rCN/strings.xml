@@ -487,7 +487,7 @@
     <string name="desktop_title">Android 虚拟桌面</string>
     <string name="desktop_display_settings">虚拟屏设置</string>
     <string name="desktop_display_summary">画面：%1$d × %2$d · %3$d DPI</string>
-    <string name="desktop_display_hint">保存值在下次启动虚拟桌面时使用。跟随浏览器尺寸时，宽高作为连接前备用值，DPI 按浏览器缩放倍数换算；此处 DPI 仅在关闭尺寸跟随后生效。提高分辨率会增加运算和内存用量；提高 DPI 会放大文字和控件。</string>
+    <string name="desktop_display_hint">关闭尺寸跟随时，保存宽高和 DPI 后立即调整当前投影，无需重新连接。开启尺寸跟随时，由浏览器控制尺寸和 DPI；关闭跟随后会应用最新保存值。提高分辨率会增加运算和内存用量；提高 DPI 会放大文字和控件。</string>
     <string name="desktop_width">宽度（像素）</string>
     <string name="desktop_height">高度（像素）</string>
     <string name="desktop_dpi">密度（DPI）</string>
@@ -645,7 +645,7 @@
     <string name="web_resize_review">应用新窗口尺寸</string>
     <string name="desktop_resizing">正在调整虚拟桌面尺寸…</string>
     <string name="desktop_connected_size">浏览器画面已就绪 · %2$d × %3$d / %4$d dpi · 助手 UID %1$d</string>
-    <string name="desktop_resize_failed">调整尺寸失败，保持 %1$d × %2$d。改变浏览器尺寸可重试。</string>
+    <string name="desktop_resize_failed">调整尺寸失败，保持 %1$d × %2$d。再次保存设置或改变浏览器尺寸可重试。</string>
     <string name="desktop_app_section">投屏应用</string>
     <string name="desktop_app_picker_title">选择投屏应用</string>
     <string name="desktop_app_saved">已选应用</string>
@@ -655,9 +655,9 @@
     <string name="desktop_adaptive_on">跟随浏览器尺寸</string>
     <string name="desktop_adaptive_off">使用固定尺寸</string>
     <string name="desktop_adaptive_on_hint">桌面尺寸和 DPI 跟随浏览器。手动设置的 DPI 仅在关闭此开关后生效。</string>
-    <string name="desktop_adaptive_off_hint">桌面宽高和 DPI 保持固定。投屏中关闭此开关，会恢复本次会话保存的宽高和 DPI。</string>
+    <string name="desktop_adaptive_off_hint">桌面宽高和 DPI 保持固定，投屏中保存修改后立即生效。关闭尺寸跟随时会应用最新保存值。</string>
     <string name="desktop_default_size">默认尺寸与 DPI</string>
-    <string name="desktop_adaptive_shared_hint">与「显示」中的自适应开关共用。修改默认尺寸与 DPI 后，下次启动生效。</string>
+    <string name="desktop_adaptive_shared_hint">与「显示」中的自适应开关共用。关闭后，投屏中保存的宽高和 DPI 会立即生效。</string>
     <string name="desktop_current_size">当前输出：%1$d × %2$d</string>
     <string name="desktop_permission_section">运行权限</string>
     <string name="desktop_manage_shizuku">管理 Shizuku</string>
