@@ -135,7 +135,7 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
             // DisplayManager publishes the display before WindowManager creates DisplayContent.
             // IWindowManager silently ignores policies for a display it does not know yet. A task
             // on this display proves WM has adopted it; apply before exposing the input queue.
-            configureWindowOrientation(displayId)
+            configureWindowPolicies(displayId)
             desktopCheck(layoutValid(), DesktopErrorCode.LAYOUT_CHANGED) { "Unsupported display layout after launch" }
             lastHeartbeat = SystemClock.elapsedRealtime()
             // The queue also owns Back's epoch barrier when touch was not negotiated.
@@ -223,11 +223,11 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
         }
     }
 
-    private fun configureWindowOrientation(displayId: Int) {
+    private fun configureWindowPolicies(displayId: Int) {
         desktopCheck(displayId > 0 && display?.display?.displayId == displayId, DesktopErrorCode.DISPLAY_FAILED) {
-            "Refusing orientation policy outside the owned display"
+            "Refusing window policies outside the owned display"
         }
-        if (Build.VERSION.SDK_INT < 31) return // IWindowManager API added in Android 12.
+        if (Build.VERSION.SDK_INT < 31) return // Orientation policy API added in Android 12.
         desktopOperation(DesktopErrorCode.DISPLAY_FAILED) {
             // A shell app_process has no ApplicationSharedMemory/ActivityThread initialization.
             // WindowManagerGlobal initializes app-only state on newer ROMs; bind directly instead.
@@ -235,12 +235,26 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
                 .getMethod("getService", String::class.java).invoke(null, "window") as IBinder
             val windowManager = Class.forName("android.view.IWindowManager\$Stub")
                 .getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            val windowManagerClass = Class.forName("android.view.IWindowManager")
+            if (Build.VERSION.SDK_INT >= 33) {
+                // Match DesktopDisplayFlags' trusted-display path. IME placement is independent
+                // of system decorations; the default fallback otherwise puts it on the phone.
+                val localImePolicy = 0 // WindowManager.DISPLAY_IME_POLICY_LOCAL (hidden API).
+                windowManagerClass.getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType).invoke(windowManager, displayId, localImePolicy)
+                val actualImePolicy = windowManagerClass.getMethod("getDisplayImePolicy", Int::class.javaPrimitiveType)
+                    .invoke(windowManager, displayId) as Int
+                check(actualImePolicy == localImePolicy) {
+                    "Virtual display $displayId rejected local IME policy: $actualImePolicy"
+                }
+                Log.i("ShizukuDesktop", "Display $displayId IME policy LOCAL applied")
+            }
             // The browser owns the display's dimensions. Let WM handle app orientation inside
             // that canvas (including portrait letterboxing), without rotating the output Surface.
             // On vivo, the default secondary-display policy retains the old portrait bounds when
             // a video requests landscape. This policy makes WM recompute those bounds on every
             // request, including repeated fullscreen entry/exit, and survives display.resize().
-            Class.forName("android.view.IWindowManager")
+            windowManagerClass
                 .getMethod("setIgnoreOrientationRequest", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
                 .invoke(windowManager, displayId, true)
         }
