@@ -13,6 +13,7 @@ import com.shilapi.xcertplay.media.HeapVideoFrame
 import com.shilapi.xcertplay.media.ProjectionAvcStream
 import com.shilapi.xcertplay.media.VideoCodec
 import com.shilapi.xcertplay.projection.*
+import com.shilapi.xcertplay.web.StreamTechnology
 import moe.feng.wheelplay.AirPlayPersistence
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -113,6 +114,10 @@ internal class DesktopVideoOutput private constructor(
         private const val MIME = "video/avc"
 
         fun create(context: Context, config: DesktopDisplayConfig): ProjectionVideoOutput {
+            // Compatibility mode must bypass encoding, including when preparing a resized output.
+            if (AirPlayPersistence.loadStreamTechnology(context) == StreamTechnology.JPEG)
+                return BrowserProjectionVideo(context, config.width, config.height,
+                    VideoIngressKind.SURFACE, activateImmediately = false)
             val requestedFps = AirPlayPersistence.loadFps(context)
             val candidates = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
                 it.isEncoder && it.isHardwareAccelerated && it.supportedTypes.any { type -> type.equals(MIME, true) }

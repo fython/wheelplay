@@ -185,6 +185,7 @@ v7 自动化覆盖配置/实际显示信息的 Parcelable 往返、连接与会�
 
 ### Surface 硬件视频输出
 
+- 遵循共享显示设置中的串流方式：选择「JPEG 兼容模式」后，新建桌面输出直接使用 Surface 图片链路，不查询或分配硬件编码器，也不启用 WebRTC；动态尺寸调整准备的输出同样遵循该偏好。图片格式和质量继续使用共享设置。
 - `DesktopVideoOutput` 将 `VirtualDisplay` 直接接到 `MediaCodec.createInputSurface()`，不经 CPU 像素回读。编码器只选硬件 AVC，按实际尺寸/帧率能力筛选；优先使用显示设置的 30/60 FPS，60 不支持时尝试 30。无可用硬件编码器时回退原图像链路，并写入诊断日志。
 - 目标码率按像素数与帧率计算，限制在 2–24 Mbps 并服从编码器能力。禁用 B 帧，关键帧间隔 1 秒，配置 100 ms 静态帧重送；浏览器加入、恢复和关键帧请求通过独立 drain 线程调用编码器。`window.wheelplayStats.source.processor` 显示实际编码器名称。
 - SPS/PPS 转换和 Annex-B 校验复用 `ProjectionAvcStream`。编码结果接入既有 `BrowserProjectionVideo` / `WebVideoSource`：WebRTC 确认首帧后暂停本地解码和图像压缩，回退时从新关键帧恢复解码。准备中的输出不推进 Web 视频代次，也不发布帧。
