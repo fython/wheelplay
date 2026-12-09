@@ -105,6 +105,16 @@ jobs:
             ./gradlew --no-daemon --build-cache "${tasks[@]}"
           fi
 
+      # Robolectric downloads instrumented Android JARs into Maven's local repository.
+      # Bump v1 if tests add an SDK level without changing the Gradle build files.
+      - name: Cache Robolectric Android runtimes
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-android-v1-${{ hashFiles('common/build.gradle.kts', 'shared/build.gradle', 'projection-plugin-api/build.gradle.kts', 'projection-plugin-carlink/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-android-v1-
+
       # Native compilation and time-sensitive socket tests must not compete for runner CPU.
       - name: Run unit tests
         run: ./gradlew --no-daemon --build-cache :projection-plugin-api:testDebugUnitTest :projection-plugin-carlink:testDebugUnitTest :shared:testDebugUnitTest :common:testDebugUnitTest
