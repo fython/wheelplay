@@ -52,6 +52,8 @@ interface ProjectionSession {
     val descriptor: SourceDescriptor
     val capabilities: ProjectionCapabilities
     val inputReady: Boolean
+    /** Layout-changing sources cannot accept input that has no media generation. */
+    val requiresVersionedInput: Boolean get() = false
     val statusText: String? get() = null
     /** Latest viewport requiring an explicit user reconnect; null for automatic sources. */
     val pendingDisplayResize: Pair<Int, Int>? get() = null

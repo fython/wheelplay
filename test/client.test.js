@@ -44,15 +44,17 @@ test('viewport negotiation preserves aspect while fitting Android dimension limi
   assert.deepEqual(browserViewportSize(960, 304), { width: 1010, height: 320 });
   assert.deepEqual(browserViewportSize(160, 320), { width: 320, height: 640 });
   assert.deepEqual(browserViewportSize(16384, 8192), { width: 8192, height: 4096 });
+  assert.deepEqual(browserViewportSize(390, 844), { width: 390, height: 844 });
+  assert.deepEqual(browserViewportSize(1170, 2532), { width: 1170, height: 2532 });
   assert.deepEqual(browserViewportSize(960, 336), { width: 960, height: 336 });
-  for (const [w, h] of [[0, 720], [NaN, 720], [Infinity, 720], [960, -1], [1600, 300], [300, 1000]]) {
+  for (const [w, h] of [[0, 720], [NaN, 720], [Infinity, 720], [960, -1], [1600, 300], [300, 1600]]) {
     assert.equal(browserViewportSize(w, h), null);
   }
-  for (const [w, h] of [[1283.6, 320.9], [320.9, 641.8], [8191.9, 2047.98]]) {
+  for (const [w, h] of [[1283.6, 320.9], [320.9, 641.8], [320.9, 1283.6], [8191.9, 2047.98]]) {
     const size = browserViewportSize(w, h);
     assert.ok(size.width >= 320 && size.width <= 8192);
     assert.ok(size.height >= 320 && size.height <= 8192);
-    assert.ok(size.width / size.height >= 0.5 && size.width / size.height <= 4);
+    assert.ok(size.width / size.height >= 0.25 && size.width / size.height <= 4);
     assert.equal(size.width % 2 + size.height % 2, 0);
   }
 });

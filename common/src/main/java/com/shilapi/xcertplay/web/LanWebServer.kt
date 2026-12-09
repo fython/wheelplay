@@ -181,6 +181,7 @@ internal class LanWebServer(
                 "/text.js" -> "text.js" to "text/javascript; charset=utf-8"
                 "/source-control.js" -> "source-control.js" to "text/javascript; charset=utf-8"
                 "/app.js" -> "app.js" to "text/javascript; charset=utf-8"
+                "/desktop-apps.js" -> "desktop-apps.js" to "text/javascript; charset=utf-8"
                 "/desktop-input.js" -> "desktop-input.js" to "text/javascript; charset=utf-8"
                 "/style.css" -> "style.css" to "text/css; charset=utf-8"
                 "/browser-audio.js" -> "browser-audio.js" to "text/javascript; charset=utf-8"
@@ -441,6 +442,7 @@ internal class LanWebServer(
                 imageProtocol = imageProtocol,
             )
         private var lastSourceRequestId = 0L
+        private var lastDesktopRequestId = 0L
         private val rtcLock = Any()
         private var rtcSource: WebVideoSource? = null
         private var rtcConfig: WebVideoSource.Config? = null
@@ -664,6 +666,21 @@ internal class LanWebServer(
                         require(sequence in 0..0xffff_ffffL)
                         sender.acknowledgeAudio(sequence)
                     }
+                    "desktop-action" -> {
+                        val requestId = data.getString("requestId").also { require(it.length in 1..16) }
+                        val sequence = requestId.toLong().also { require(it > 0) }
+                        if (sequence <= lastDesktopRequestId) return
+                        lastDesktopRequestId = sequence
+                        val component = data.optString("component").takeIf { it.isNotEmpty() }
+                        require(component == null || component.length <= 512)
+                        WebSession.requestDesktopAction(data.getString("action"), data.getLong("generation"), component,
+                            authorized = { viewer === this && !ended.get() && !closing.get() && authorized() }) { result ->
+                            if (viewer === this && !ended.get() && !closing.get() && authorized()) {
+                                reply(WebStreamSender.Control.DESKTOP_ACTION,
+                                    result.put("type", "desktop-action-result").put("requestId", requestId).toString())
+                            }
+                        }
+                    }
                     "source-action" -> {
                         val requestId = data.getString("requestId").also { require(it.length in 1..16) }
                         val sequence = requestId.toLong().also { require(it > 0) }
@@ -701,7 +718,8 @@ internal class LanWebServer(
                     "viewport" -> {
                         val width = data.getInt("width")
                         val height = data.getInt("height")
-                        require(WebSession.reportBrowserViewport(width, height))
+                        val scale = if (data.has("scale")) data.getDouble("scale") else 1.0
+                        require(WebSession.reportBrowserViewport(width, height, scale))
                     }
                     "ping" -> {
                         // Match service-stop lock ordering: take the session snapshot first.
@@ -729,6 +747,7 @@ internal class LanWebServer(
                                     .put("backButton", media.backButton)
                                     .put("sessionPhase", media.sessionPhase)
                                     .put("sourceControl", WebSession.sourceControl.snapshot())
+                                    .put("desktop", WebSession.desktopControl.snapshot() ?: JSONObject.NULL)
                                     .put("sourceError", media.errorCategory ?: org.json.JSONObject.NULL)
                                     .put("stage", WebSession.stage(context))
                                     .put(
@@ -843,7 +862,7 @@ internal class LanWebServer(
                             }
                         val accepted = if (versionedMedia) WebSession.mediaTouch(this,
                             data.optLong("sessionId", -1), data.optLong("videoEpoch", -1), list, lastSeen)
-                        else WebSession.touch.touch(this, list, lastSeen)
+                        else WebSession.legacyTouch(this, list, lastSeen)
                         if (!accepted) {
                             reply(
                                 WebStreamSender.Control.INPUT_UNAVAILABLE,

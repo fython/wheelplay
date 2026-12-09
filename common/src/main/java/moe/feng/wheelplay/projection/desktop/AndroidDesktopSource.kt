@@ -15,7 +15,7 @@ internal class AndroidDesktopSource(
     private val context: Context,
     private val backend: DesktopBackend = ShizukuDesktopBackend(context),
     private val output: (DesktopDisplayConfig) -> ProjectionVideoOutput = { config ->
-        BrowserProjectionVideo(context, config.width, config.height, VideoIngressKind.SURFACE)
+        DesktopVideoOutput.create(context, config)
     },
     private val targetAvailable: (String) -> Boolean = { component ->
         val target = ComponentName.unflattenFromString(component)
@@ -23,6 +23,11 @@ internal class AndroidDesktopSource(
             it.activityInfo.run { isDesktopLaunchable && desktopComponent == target }
         }
     },
+    private val adaptiveSize: () -> Boolean = { WebSession.adaptiveBrowserSize },
+    private val browserViewport: () -> WebSession.BrowserViewport? = { WebSession.currentBrowserDisplay },
+    private val subscribeViewport: ((WebSession.BrowserViewport?) -> Unit) -> AutoCloseable = WebSession::subscribeBrowserDisplay,
+    private val resizeDelayMillis: Long = 300,
+    private val firstFrameTimeoutMillis: Long = 15_000,
 ) : ProjectionSourceProvider {
     override val descriptor get() = SourceDescriptor(DesktopProtocol.SOURCE_ID, context.getString(R.string.desktop_title))
     override val resources = setOf(ProjectionResource.DISPLAY)
@@ -33,10 +38,41 @@ internal class AndroidDesktopSource(
         private set
     @Volatile var preparing = false
         private set
-    fun selectedApp(): String = preferences.getString("component", "").orEmpty()
-    fun selectApp(component: String) {
+    private val appLock = Any()
+    @Volatile private var currentSession: Session? = null
+    data class BrowserState(val idle: Boolean, val switching: Boolean, val selected: String)
+    data class BrowserApp(val component: String, val label: String, val packageName: String)
+    fun browserState(session: ProjectionSession): BrowserState? = synchronized(appLock) {
+        currentSession?.takeIf { it === session && it.canLaunchApps }?.let {
+            BrowserState(it.desktopIdle, it.switchingApp, selectedApp())
+        }
+    }
+    fun browserApps(): List<BrowserApp> = context.packageManager.queryIntentActivities(launcherIntent(), 0)
+        .filter { it.activityInfo.isDesktopLaunchable }.distinctBy { it.activityInfo.desktopComponent }
+        .map { BrowserApp(it.activityInfo.desktopComponent.flattenToString(), it.loadLabel(context.packageManager).toString(), it.activityInfo.packageName) }
+        .sortedWith(compareBy(java.text.Collator.getInstance()) { it.label })
+    fun launchBrowserApp(session: ProjectionSession, component: String): CompletableFuture<Unit> {
+        val active = synchronized(appLock) {
+            currentSession.also { check(it === session && it != null) { "Desktop session changed" } }!!
+        }
         require(targetAvailable(component))
-        preferences.edit { putString("component", component) }
+        return active.switchApp(component)
+    }
+    fun switchingApp(): Boolean = currentSession?.switchingApp == true
+    fun selectedApp(): String = preferences.getString("component", "").orEmpty()
+    fun selectApp(component: String): CompletableFuture<Unit> {
+        require(targetAvailable(component))
+        val active = synchronized(appLock) {
+            currentSession ?: run {
+                preferences.edit { putString("component", component) }
+                return CompletableFuture.completedFuture(Unit)
+            }
+        }
+        return active.switchApp(component)
+    }
+    fun systemNavigation(): Boolean = preferences.all["system_navigation"] as? Boolean ?: false
+    fun configureSystemNavigation(enabled: Boolean) {
+        preferences.edit { putBoolean("system_navigation", enabled) }
     }
     fun displayConfig(): DesktopDisplayConfig = runCatching {
         val saved = preferences.all
@@ -53,6 +89,7 @@ internal class AndroidDesktopSource(
             putInt("height", config.height)
             putInt("dpi", config.dpi)
         }
+        currentSession?.configureDisplay(config)
     }
     fun dependencyStatus() = backend.probe()
     override fun probe(): SourceAvailability {
@@ -68,8 +105,8 @@ internal class AndroidDesktopSource(
         if (state is SourceAvailability.Unavailable) return CompletableFuture<ProjectionSession>().also {
             it.completeExceptionally(ProjectionException(state.failure))
         }
-        val target = selectedApp()
         val config = displayConfig()
+        val systemNavigation = systemNavigation()
         lastFailure = null
         lastError = null
         preparing = true
@@ -77,7 +114,7 @@ internal class AndroidDesktopSource(
             preparing = false; recordFailure(error)
             return CompletableFuture<ProjectionSession>().also { it.completeExceptionally(error) }
         }
-        return pending.thenApply<ProjectionSession> { Session(it, target, config) }.whenComplete { _, failure ->
+        return pending.thenApply<ProjectionSession> { Session(it, config, systemNavigation) }.whenComplete { _, failure ->
             preparing = false
             if (failure != null && projectionFailure(failure).category != ProjectionErrorCategory.CANCELLED) recordFailure(failure)
         }
@@ -90,46 +127,94 @@ internal class AndroidDesktopSource(
         return context.getString(failure.category.message).also { lastFailure = it }
     }
 
-    private inner class Session(private val connection: DesktopConnection, private val target: String,
-        private val config: DesktopDisplayConfig) : ProjectionSession {
+    private inner class Session(private val connection: DesktopConnection,
+        savedConfig: DesktopDisplayConfig, private val systemNavigation: Boolean) : ProjectionSession {
         override val descriptor = this@AndroidDesktopSource.descriptor
         override val capabilities get() = connection.capabilities
+        override val requiresVersionedInput get() = connection.supportsResize
         private val stopped = AtomicBoolean()
         private val activated = AtomicBoolean()
         private val completion = CompletableFuture<Unit>()
         private val worker = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(64),
             ThreadFactory { Thread(it, "android-desktop-input").apply { isDaemon = true } })
         private val monitor = Executors.newSingleThreadScheduledExecutor { Thread(it, "android-desktop-monitor").apply { isDaemon = true } }
+        private val preparation = Executors.newSingleThreadExecutor { Thread(it, "android-desktop-surface").apply { isDaemon = true } }
+        private val outputs = CopyOnWriteArrayList<ProjectionVideoOutput>()
+        private val resizeLock = Any()
+        private var manualConfig = savedConfig // Updated/read under resizeLock after construction.
+        private var viewportSubscription: AutoCloseable? = null
+        private var resizeTask: ScheduledFuture<*>? = null
+        private var resizeInFlight = false
+        private var failedConfig: DesktopDisplayConfig? = null
+        @Volatile private var config = if (adaptiveSize()) browserViewport()?.let {
+            DesktopDisplayConfig.forViewport(it.width, it.height, DesktopDisplayConfig.dpiForScale(it.scale))
+        } ?: savedConfig.copy(dpi = DesktopDisplayConfig.BASE_DPI) else savedConfig
+        private var desiredConfig = config
+        @Volatile private var resizing = false
+        @Volatile var switchingApp = false
+            private set
+        private var pendingApp: CompletableFuture<Unit>? = null
+        private var heldTouch = false
+        @Volatile private var awaitingAppTouchRelease = false
+        private var awaitingResizeFrame = false // Only the IPC worker changes this flag.
+        @Volatile private var inputGeneration = 0L
         @Volatile private var video: ProjectionVideoOutput? = null
         @Volatile private var started = false
         @Volatile private var failure: String? = null
         @Volatile private var startupCleanupFailure: Throwable? = null
         @Volatile private var lastProgress = System.nanoTime()
-        private var startedAt = 0L
+        private var lastFrameReadyAt = 0L
         @Volatile private var lifecycleFailure: ProjectionFailure? = null
         @Volatile private var helperState: DesktopSessionState? = null
         override val state get() = ProjectionSessionState(
             when { completion.isDone -> if (lifecycleFailure != null) ProjectionPhase.FAILED else ProjectionPhase.STOPPED
                 stopped.get() -> ProjectionPhase.STOPPING
-                started && video?.hasFrame == true -> ProjectionPhase.RUNNING
+                started && !resizing && video?.hasFrame == true -> ProjectionPhase.RUNNING
                 started -> ProjectionPhase.NEGOTIATING
                 else -> ProjectionPhase.CONNECTING }, capabilities, inputReady, lifecycleFailure)
-        override val inputReady get() = started && !stopped.get() && video?.hasFrame == true && video?.hasPublishedFrame == true &&
+        val canLaunchApps get() = started && !stopped.get() && connection.supportsAppLaunch
+        val desktopIdle get() = helperState?.desktopIdle == true
+        override val inputReady get() = !desktopIdle && started && !stopped.get() && !resizing && !switchingApp && !awaitingAppTouchRelease && video?.hasFrame == true && video?.hasPublishedFrame == true &&
             (capabilities.maxTouchContacts > 0 || capabilities.backButton)
         override val statusText: String get() = failure ?: when {
             stopped.get() -> context.getString(R.string.desktop_stopping)
+            switchingApp -> context.getString(R.string.desktop_app_switching)
+            resizing -> context.getString(R.string.desktop_resizing)
+            desktopIdle -> context.getString(R.string.web_desktop_idle)
             !started || video?.hasFrame != true -> context.getString(R.string.desktop_preparing)
             !WebSession.hasViewer || video?.hasPublishedFrame != true -> context.getString(R.string.desktop_waiting_browser)
-            else -> context.getString(R.string.desktop_connected, connection.uid)
+            else -> context.getString(R.string.desktop_connected_size, connection.uid, config.width, config.height, config.dpi)
         }
 
         override fun activate() {
             if (stopped.get() || !activated.compareAndSet(false, true)) return
-            enqueue {
-                val output = output(config).also { video = it }
-                connection.start(output.surface, target, config)
-                startedAt = System.nanoTime()
-                started = true
+            synchronized(appLock) {
+                val target = selectedApp()
+                enqueue {
+                    val initial = config
+                    val output = output(initial).also { outputs.add(it); video = it }
+                    connection.start(output.surface, target, initial, systemNavigation)
+                    if (stopped.get()) return@enqueue
+                    output.activate()
+                    lastFrameReadyAt = System.nanoTime()
+                    started = true
+                    synchronized(resizeLock) { scheduleResize() }
+                }
+                if (!stopped.get()) currentSession = this
+            }
+            val subscription = subscribeViewport { viewport -> synchronized(resizeLock) {
+                if (!stopped.get()) {
+                    val next = if (!adaptiveSize()) manualConfig else if (viewport != null)
+                        DesktopDisplayConfig.forViewport(viewport.width, viewport.height, DesktopDisplayConfig.dpiForScale(viewport.scale)) else desiredConfig
+                    if (next != desiredConfig) {
+                        desiredConfig = next
+                        failedConfig = null
+                        scheduleResize()
+                    }
+                }
+            } }
+            synchronized(resizeLock) {
+                if (stopped.get()) subscription.close() else viewportSubscription = subscription
             }
             try { monitor.scheduleWithFixedDelay({
                 if (stopped.get()) return@scheduleWithFixedDelay
@@ -137,6 +222,7 @@ internal class AndroidDesktopSource(
                     fail(DesktopException(DesktopErrorCode.DISCONNECTED, "No IPC progress for 15 seconds"))
                 } else enqueue {
                     if (!started) return@enqueue
+                    video?.failure?.let { throw it }
                     val dependency = backend.probe()
                     if (dependency is SourceAvailability.Unavailable) {
                         throw DesktopException(
@@ -145,14 +231,154 @@ internal class AndroidDesktopSource(
                             dependency.reason,
                         )
                     }
-                    helperState = connection.healthy()
+                    refreshHelperState()
+                    val frameReady = video?.hasFrame == true
+                    val now = System.nanoTime()
+                    // WebRTC may have bypassed local decoding entirely. Give its JPEG
+                    // replacement time to render after the browser detaches that stream.
+                    if (frameReady) lastFrameReadyAt = now
+                    if (awaitingResizeFrame && frameReady) {
+                        awaitingResizeFrame = false
+                        finishResize()
+                    }
                     projectionSessions.changed(this)
-                    desktopCheck(video?.hasFrame == true || System.nanoTime() - startedAt < TimeUnit.SECONDS.toNanos(15), DesktopErrorCode.NO_FRAME) {
-                        "No Surface frame within 15 seconds"
+                    desktopCheck(frameReady || now - lastFrameReadyAt < TimeUnit.MILLISECONDS.toNanos(firstFrameTimeoutMillis), DesktopErrorCode.NO_FRAME) {
+                        "No decoded or browser-displayed frame within $firstFrameTimeoutMillis ms"
                     }
                 }
             }, 500, 500, TimeUnit.MILLISECONDS) } catch (error: RejectedExecutionException) {
                 if (!stopped.get()) throw error
+            }
+        }
+
+        private fun refreshHelperState() {
+            val wasIdle = desktopIdle
+            helperState = connection.healthy()
+            if (!wasIdle && desktopIdle) {
+                synchronized(resizeLock) {
+                    inputGeneration++
+                    heldTouch = false
+                    awaitingAppTouchRelease = false
+                }
+                connection.cancelInput()
+            }
+        }
+
+        fun switchApp(component: String): CompletableFuture<Unit> {
+            val result = CompletableFuture<Unit>()
+            synchronized(resizeLock) {
+                if (stopped.get()) return result.also { it.completeExceptionally(CancellationException("Desktop stopped")) }
+                if (switchingApp) return result.also { it.completeExceptionally(IllegalStateException("Application switch in progress")) }
+                if (!connection.supportsAppLaunch) return result.also {
+                    it.completeExceptionally(DesktopException(DesktopErrorCode.UNSUPPORTED_CAPABILITY, "App launching was not negotiated"))
+                }
+                switchingApp = true
+                pendingApp = result
+                awaitingAppTouchRelease = awaitingAppTouchRelease || heldTouch
+                inputGeneration++
+            }
+            projectionSessions.changed(this)
+            enqueue {
+                var error: Throwable? = null
+                try {
+                    connection.launchApp(component)
+                    refreshHelperState()
+                    synchronized(appLock) {
+                        if (stopped.get() || currentSession !== this) throw CancellationException("Desktop stopped")
+                        preferences.edit { putString("component", component) }
+                    }
+                    failure = null
+                    lastFailure = null
+                    lastError = null
+                } catch (caught: Throwable) {
+                    error = caught
+                    if (!stopped.get()) {
+                        val category = desktopFailure(caught).category
+                        if (category in setOf(DesktopErrorCode.APP_UNAVAILABLE, DesktopErrorCode.LAUNCH_FAILED, DesktopErrorCode.INVALID_ARGUMENT)) {
+                            failure = recordFailure(caught)
+                        } else fail(caught)
+                    }
+                } finally {
+                    synchronized(resizeLock) { switchingApp = false; pendingApp = null }
+                    projectionSessions.changed(this)
+                    if (error == null) result.complete(Unit) else result.completeExceptionally(error)
+                }
+            }
+            return result
+        }
+
+        fun configureDisplay(next: DesktopDisplayConfig) = synchronized(resizeLock) {
+            if (stopped.get()) return@synchronized
+            manualConfig = next
+            if (!adaptiveSize()) {
+                desiredConfig = next
+                // Explicitly saving again retries a failed allocation for the same size.
+                failedConfig = null
+                scheduleResize()
+            }
+        }
+
+        /** Called under resizeLock. Size changes replace one pending request, never fill the IPC queue. */
+        private fun scheduleResize() {
+            resizeTask?.cancel(false)
+            if (stopped.get() || !started || !connection.supportsResize || resizeInFlight ||
+                desiredConfig == config || desiredConfig == failedConfig) return
+            resizeTask = monitor.schedule({ prepareResize() }, resizeDelayMillis, TimeUnit.MILLISECONDS)
+        }
+
+        private fun prepareResize() {
+            synchronized(resizeLock) {
+                if (stopped.get() || resizeInFlight || desiredConfig == config || desiredConfig == failedConfig) return
+                val requested = desiredConfig
+                resizeInFlight = true
+                preparation.execute {
+                    val candidate = try { output(requested).also { outputs.add(it) } } catch (error: Throwable) {
+                        if (generateSequence(error) { it.cause }.any { it is ProjectionCleanupException }) fail(error)
+                        else if (!stopped.get()) {
+                            synchronized(resizeLock) {
+                                recordFailure(error)
+                                failure = context.getString(R.string.desktop_resize_failed, config.width, config.height)
+                                failedConfig = requested
+                                finishResize()
+                            }
+                            projectionSessions.changed(this)
+                        }
+                        return@execute
+                    }
+                    synchronized(resizeLock) {
+                        if (stopped.get()) return@execute // Stop owns all prepared outputs, including this one.
+                        resizing = true
+                        inputGeneration++
+                    }
+                    projectionSessions.changed(this)
+                    enqueue {
+                        connection.resize(candidate.surface, requested)
+                        if (stopped.get()) return@enqueue
+                        val previous = video
+                        config = requested
+                        candidate.activate()
+                        video = candidate
+                        lastFrameReadyAt = System.nanoTime()
+                        awaitingResizeFrame = true
+                        failure = null
+                        lastFailure = null
+                        lastError = null
+                        if (previous != null) closeOutput(previous)
+                        projectionSessions.changed(this)
+                    }
+                }
+            }
+        }
+
+        private fun finishResize() = synchronized(resizeLock) {
+            resizing = false
+            resizeInFlight = false
+            scheduleResize()
+        }
+
+        private fun closeOutput(output: ProjectionVideoOutput) {
+            try { output.close(); outputs.remove(output) } catch (error: Throwable) {
+                throw ProjectionCleanupException("Desktop output release unconfirmed", error)
             }
         }
 
@@ -169,20 +395,38 @@ internal class AndroidDesktopSource(
             }
         }
         override fun touch(contacts: List<ProjectionContact>): Boolean {
-            if (capabilities.maxTouchContacts == 0 || (!inputReady && contacts.isNotEmpty()) ||
-                contacts.size > capabilities.maxTouchContacts || contacts.map { it.id }.distinct().size != contacts.size ||
-                contacts.any { it.id !in 0..31 || !it.x.isFinite() || !it.y.isFinite() || it.x !in 0.0..1.0 || it.y !in 0.0..1.0 }) return false
+            val generation: Long
+            synchronized(resizeLock) {
+                if (capabilities.maxTouchContacts == 0 || (!inputReady && contacts.any { it.down }) ||
+                    contacts.size > capabilities.maxTouchContacts || contacts.map { it.id }.distinct().size != contacts.size ||
+                    contacts.any { it.id !in 0..31 || !it.x.isFinite() || !it.y.isFinite() || it.x !in 0.0..1.0 || it.y !in 0.0..1.0 }) return false
+                heldTouch = contacts.any { it.down }
+                if (!heldTouch) awaitingAppTouchRelease = false
+                generation = inputGeneration
+            }
             val copy = contacts.toList()
-            return enqueue { if (started) connection.touch(copy) }
+            return enqueue {
+                if (generation == inputGeneration && started && !resizing && (copy.none { it.down } || inputReady)) connection.touch(copy)
+            }
         }
-        override fun input(event: ProjectionInput): Boolean = when {
-            event == ProjectionInput.Release -> cancelInput(ProjectionCancelReason.USER_REQUEST)
-            event is ProjectionInput.Key && event.key == "BrowserBack" && capabilities.backButton && inputReady ->
-                if (event.down) enqueue { connection.back() } else true
-            else -> false
+        override fun input(event: ProjectionInput): Boolean {
+            val generation = inputGeneration
+            return when {
+                event == ProjectionInput.Release -> cancelInput(ProjectionCancelReason.USER_REQUEST)
+                event is ProjectionInput.Key && event.key == "BrowserBack" && capabilities.backButton && inputReady ->
+                    if (event.down) {
+                        enqueue { if (generation == inputGeneration && inputReady) { connection.back(); refreshHelperState(); projectionSessions.changed(this) } }
+                    } else true
+                else -> false
+            }
         }
-        override fun cancelInput(reason: ProjectionCancelReason): Boolean = enqueue {
-            if (started) connection.cancelInput()
+        override fun cancelInput(reason: ProjectionCancelReason): Boolean {
+            val generation = synchronized(resizeLock) {
+                heldTouch = false
+                awaitingAppTouchRelease = false
+                inputGeneration
+            }
+            return enqueue { if (started && generation == inputGeneration) connection.cancelInput() }
         }
         private fun fail(error: Throwable) {
             lifecycleFailure = desktopFailure(error).projectionFailure()
@@ -197,8 +441,19 @@ internal class AndroidDesktopSource(
         }
         override fun stop(): CompletableFuture<Unit> {
             if (!stopped.compareAndSet(false, true)) return completion
+            synchronized(appLock) { if (currentSession === this) currentSession = null }
+            val cancelled = synchronized(resizeLock) {
+                switchingApp = false
+                pendingApp.also { pendingApp = null }
+            }
+            cancelled?.completeExceptionally(CancellationException("Desktop stopped"))
             projectionSessions.changed(this)
-            monitor.shutdownNow()
+            synchronized(resizeLock) {
+                viewportSubscription?.close(); viewportSubscription = null
+                resizeTask?.cancel(false)
+                monitor.shutdownNow()
+                preparation.shutdown()
+            }
             worker.queue.clear()
             worker.shutdown()
             CompletableFuture.runAsync {
@@ -206,7 +461,8 @@ internal class AndroidDesktopSource(
                     check(worker.awaitTermination(5, TimeUnit.SECONDS)) { "Desktop IPC did not stop" }
                     // Helper releases gestures/display and exits before the consumer Surface is released.
                     connection.close()
-                    video?.close()
+                    check(preparation.awaitTermination(15, TimeUnit.SECONDS)) { "Desktop Surface preparation did not stop" }
+                    outputs.toList().forEach(::closeOutput)
                     startupCleanupFailure?.let { throw it }
                     completion.complete(Unit)
                     projectionSessions.changed(this)

@@ -63,7 +63,7 @@
     <string name="settings_safe_area">画面安全区域</string>
     <string name="settings_safe_area_description">为被车机控件遮挡的边缘设置留白，按画面比例适配分辨率。保存后重新连接，让 iPhone 在安全区域内布局；触控坐标仍覆盖完整画面。</string>
     <string name="settings_adaptive_size">自适应浏览器尺寸</string>
-    <string name="settings_adaptive_size_description">立即向支持尺寸协商的输入源提供浏览器画面尺寸；输入源可能调整画面或要求重新连接。</string>
+    <string name="settings_adaptive_size_description">立即向支持尺寸协商的输入源提供浏览器画面尺寸。Android 虚拟桌面会在会话内调整尺寸，其他输入源可能需要重新连接。</string>
     <string name="settings_resolution">分辨率</string>
     <string name="settings_original_resolution">原始分辨率</string>
     <string name="settings_resolution_lower" formatted="false">80% · 降低负载</string>

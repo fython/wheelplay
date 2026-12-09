@@ -20,12 +20,17 @@ internal object DesktopFeatures {
     const val CONFIGURE_DISPLAY = 1L shl 12
     const val RESIZE_DISPLAY = 1L shl 13
     const val HOME = 1L shl 14
+    const val SYSTEM_DECORATIONS = 1L shl 15
+    const val LAUNCH_APP = 1L shl 16
 
     // Advertise only implemented operations. Reserved bits do not promise future support.
-    const val HOST_SUPPORTED = VIDEO_SURFACE or TOUCH or BACK or CONFIGURE_DISPLAY
-    const val SERVICE_SUPPORTED = VIDEO_SURFACE or TOUCH or BACK or CONFIGURE_DISPLAY
+    const val HOST_SUPPORTED = VIDEO_SURFACE or TOUCH or BACK or CONFIGURE_DISPLAY or RESIZE_DISPLAY or SYSTEM_DECORATIONS or LAUNCH_APP
+    const val SERVICE_SUPPORTED = HOST_SUPPORTED
     const val REQUIRED = VIDEO_SURFACE or CONFIGURE_DISPLAY
     const val MAX_CONTACTS = 10
+
+    fun availableOn(sdk: Int) = if (DesktopDisplayFlags.supportsSystemDecorations(sdk)) SERVICE_SUPPORTED
+        else SERVICE_SUPPORTED and SYSTEM_DECORATIONS.inv()
 
     fun projection(features: Long, maxContacts: Int) = ProjectionCapabilities(
         video = buildSet {

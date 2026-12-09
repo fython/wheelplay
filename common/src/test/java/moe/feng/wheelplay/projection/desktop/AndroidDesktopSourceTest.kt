@@ -28,13 +28,15 @@ class AndroidDesktopSourceTest {
     private var appExists = true
     private var pendingConnection: CompletableFuture<DesktopConnection>? = null
     private var startedConfig: DesktopDisplayConfig? = null
+    private var startedSystemDecorations: Boolean? = null
     private var outputConfig: DesktopDisplayConfig? = null
     @Volatile private var available: SourceAvailability = SourceAvailability.Ready
     private val connection = object : DesktopConnection {
         override val uid = 2000
         override var capabilities = ProjectionCapabilities(setOf(VideoIngressKind.SURFACE), 10, backButton = true)
-        override fun start(surface: Surface, component: String, config: DesktopDisplayConfig): DesktopDisplayInfo {
+        override fun start(surface: Surface, component: String, config: DesktopDisplayConfig, systemDecorations: Boolean): DesktopDisplayInfo {
             startedConfig = config
+            startedSystemDecorations = systemDecorations
             events += "start:$component"; started.countDown()
             startError?.let { throw it }
             if (startFailure) error("display rejected")
@@ -61,7 +63,8 @@ class AndroidDesktopSourceTest {
         override fun close() { events += "release-surface"; surface.release(); finished.countDown() }
     }
     private fun source() = AndroidDesktopSource(RuntimeEnvironment.getApplication(), backend,
-        { outputConfig = it; events += "surface"; output }, { appExists && it == "test.app/.Main" }).apply { selectApp("test.app/.Main") }
+        { outputConfig = it; events += "surface"; output }, { appExists && it == "test.app/.Main" },
+        adaptiveSize = { false }, browserViewport = { null }, subscribeViewport = { AutoCloseable {} }).apply { selectApp("test.app/.Main") }
     private fun ready(session: ProjectionSession) {
         assertTrue(started.await(3, TimeUnit.SECONDS))
         output.hasFrame = true
@@ -143,6 +146,9 @@ class AndroidDesktopSourceTest {
     @Test fun displaySettingsPersistAndInvalidStoredDimensionsFallBackToDefaults() {
         val provider = source()
         assertEquals(DesktopDisplayConfig(1280, 720, 160), provider.displayConfig())
+        assertFalse(provider.systemNavigation())
+        provider.configureSystemNavigation(true)
+        assertTrue(source().systemNavigation())
         val custom = DesktopDisplayConfig(1080, 1920, 320)
         provider.configureDisplay(custom)
         assertEquals(custom, source().displayConfig())
@@ -158,15 +164,19 @@ class AndroidDesktopSourceTest {
         val original = DesktopDisplayConfig(1920, 1080, 240)
         val next = DesktopDisplayConfig(720, 1280, 320)
         provider.configureDisplay(original)
+        provider.configureSystemNavigation(true)
         pendingConnection = CompletableFuture()
         val opening = provider.open()
         provider.configureDisplay(next)
+        provider.configureSystemNavigation(false)
         pendingConnection!!.complete(connection)
         val session = opening.get(3, TimeUnit.SECONDS)
         try {
             session.activate(); ready(session)
             assertEquals(original, outputConfig)
             assertEquals(original, startedConfig)
+            assertEquals(true, startedSystemDecorations)
+            assertFalse(source().systemNavigation())
             assertEquals(next, source().displayConfig())
         } finally { session.stop().get(3, TimeUnit.SECONDS) }
     }

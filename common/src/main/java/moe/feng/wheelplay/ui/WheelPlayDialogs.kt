@@ -26,6 +26,8 @@ internal class WheelPlayDialogs {
         val title: String
         data class Message(override val title: String, val text: String, val actions: List<Action>, val onCancel: () -> Unit) : Request
         data class Choices(override val title: String, val options: List<String>, val selected: Int?, val extra: Action?, val onCancel: () -> Unit, val choose: (Int) -> Unit) : Request
+        data class DesktopApps(override val title: String, val selected: String,
+            val load: () -> List<DesktopAppOption>, val choose: (String) -> Unit) : Request
         data class Form(override val title: String, val description: String, val fields: List<Field>, val checkLabel: String?, val checked: Boolean,
             val resetLabel: String?, val defaults: List<String>?, val submit: (List<String>, Boolean) -> String?) : Request
     }
@@ -41,6 +43,9 @@ internal class WheelPlayDialogs {
         resetLabel: String? = null, defaults: List<String>? = null, submit: (List<String>, Boolean) -> String?) {
         cancel(); request = Request.Form(title, description, fields, checkLabel, checked, resetLabel, defaults, submit)
     }
+    fun desktopApps(title: String, selected: String, load: () -> List<DesktopAppOption>, choose: (String) -> Unit) {
+        cancel(); request = Request.DesktopApps(title, selected, load, choose)
+    }
     fun complete(current: Request, action: () -> Unit) { if (request === current) { request = null; action() } }
     fun cancel() {
         val previous = request; request = null
@@ -52,6 +57,9 @@ internal class WheelPlayDialogs {
     val request = host.request ?: return
     key(request) {
         when (request) {
+            is WheelPlayDialogs.Request.DesktopApps -> DesktopAppPicker(request, host::cancel) { component ->
+                host.complete(request) { request.choose(component) }
+            }
             is WheelPlayDialogs.Request.Message -> AlertDialog(
                 onDismissRequest = host::cancel, title = { Text(request.title) },
                 text = { Text(request.text, Modifier.verticalScroll(rememberScrollState())) },

@@ -44,11 +44,14 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
     @Volatile private var used = false
     private val taskDisplayId = Class.forName("android.app.TaskInfo").getField("displayId")
     private val inputClass = Class.forName("android.hardware.input.InputManager")
-    private val inputManager = inputClass.getDeclaredMethod("getInstance").invoke(null)
+    // getInstance() moved out of InputManager on newer Android versions. The context service
+    // retains the public wrapper on both old and new systems, including shell UserServices.
+    private val inputManager = requireNotNull(shellContext.getSystemService(android.hardware.input.InputManager::class.java))
     private val injectMethod = inputClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
     private val setDisplay = InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
     private var negotiated: DesktopServiceInfo? = null
     private var config: DesktopDisplayConfig? = null
+    @Volatile private var layoutRevision = DesktopProtocol.LAYOUT
     private var sessionFeatures = 0L
     private var lastToken: String? = null
     private var sessionFailure: DesktopStatus? = null
@@ -56,6 +59,8 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
     private var lastInputEpoch = 0
     private var touches: DesktopTouch? = null
     @Volatile private var touchQueue: DesktopTouchQueue? = null
+    private val idleTracker = DesktopIdleTracker()
+    private var visibilityWarningLogged = false
     private val death = IBinder.DeathRecipient { terminate() }
     private val watchdog = Executors.newSingleThreadScheduledExecutor()
 
@@ -81,7 +86,8 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
         status = statusCall {
             desktopCheck(negotiated == null && !used, DesktopErrorCode.INVALID_STATE) { "Handshake already completed" }
             desktopCheck(Build.VERSION.SDK_INT >= 29, DesktopErrorCode.UNSUPPORTED_CAPABILITY) { "Android 10 or later required" }
-            info = DesktopNegotiation.negotiate(version = version, requested = hostFeatures, helperUid = Process.myUid(), required = requiredFeatures)
+            info = DesktopNegotiation.negotiate(version = version, requested = hostFeatures, helperUid = Process.myUid(), required = requiredFeatures,
+                available = DesktopFeatures.availableOn(Build.VERSION.SDK_INT))
                 .also { negotiated = it }
         }
     }
@@ -105,24 +111,17 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
         val requested = DesktopDisplayConfig(width = request.width, height = request.height, dpi = request.dpi)
         val enabled = request.enabledWithin(capabilities.enabledFeatures)
         require(session.length in 16..128 && target.isValid)
-        val activity = requireNotNull(ComponentName.unflattenFromString(request.component))
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(activity)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        val info = shellContext.packageManager.resolveActivity(intent, 0)?.activityInfo
-        desktopCheck(info?.isDesktopLaunchable == true, DesktopErrorCode.APP_UNAVAILABLE) { "Application cannot be launched" }
+        val intent = appIntent(request.component)
         used = true; token = session; lastToken = session; owner = client; surface = target
         sessionFeatures = enabled
         config = requested
-        val touchInput = DesktopTouch(requested, ::inject).also { touches = it }
+        touches = DesktopTouch(requested, ::inject)
         try {
             client.linkToDeath(death, 0)
-            var flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-                (1 shl 6) or (1 shl 8) // SUPPORTS_TOUCH, DESTROY_CONTENT_ON_REMOVAL; never AUTO_MIRROR or SECURE.
-            if (Build.VERSION.SDK_INT >= 33) flags = flags or (1 shl 10) or (1 shl 11) // TRUSTED, OWN_DISPLAY_GROUP
-            if (Build.VERSION.SDK_INT >= 34) flags = flags or (1 shl 14) // OWN_FOCUS
+            val flags = DesktopDisplayFlags.create(Build.VERSION.SDK_INT, enabled and DesktopFeatures.SYSTEM_DECORATIONS != 0L)
             val virtualDisplay = desktopOperation(DesktopErrorCode.DISPLAY_FAILED) {
                 // AOSP DisplayManager hidden flags are intentionally used by this shell-UID service.
-                // Their bits are version-gated above; SDK IntDef omits them (android16-release).
+                // Their bits are version-gated by DesktopDisplayFlags; SDK IntDef omits them.
                 @android.annotation.SuppressLint("WrongConstant")
                 val created = displays.createVirtualDisplay("WheelPlay Android desktop", requested.width,
                     requested.height, requested.dpi, target, flags)
@@ -132,18 +131,12 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
             desktopCheck(displayId > 0, DesktopErrorCode.DISPLAY_FAILED) { "Refusing the default display" }
             desktopCheck(layoutValid(), DesktopErrorCode.LAYOUT_CHANGED) { "Unsupported display layout" }
             actualDisplay = displayInfo()
-            val options = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
-            desktopOperation(DesktopErrorCode.LAUNCH_FAILED) { startActivity(intent, options.toBundle()) }
-            // Some single-task apps ignore the requested display. Do not report their blank
-            // virtual display as a successful launch or send input to the main-screen task.
-            val activities = shellContext.getSystemService(ActivityManager::class.java)
-            val deadline = SystemClock.elapsedRealtime() + 2_000
-            while (activities.getRunningTasks(100).none { task ->
-                taskDisplayId.getInt(task) == displayId && task.baseActivity?.packageName == activity.packageName
-            }) {
-                desktopCheck(SystemClock.elapsedRealtime() < deadline, DesktopErrorCode.LAUNCH_FAILED) { "Application did not start on the virtual display" }
-                Thread.sleep(50)
-            }
+            launchOnDisplay(intent, displayId)
+            // DisplayManager publishes the display before WindowManager creates DisplayContent.
+            // IWindowManager silently ignores policies for a display it does not know yet. A task
+            // on this display proves WM has adopted it; apply before exposing the input queue.
+            configureWindowPolicies(displayId)
+            desktopCheck(layoutValid(), DesktopErrorCode.LAYOUT_CHANGED) { "Unsupported display layout after launch" }
             lastHeartbeat = SystemClock.elapsedRealtime()
             // The queue also owns Back's epoch barrier when touch was not negotiated.
             touchQueue = DesktopTouchQueue(
@@ -153,10 +146,10 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
                         owned(session, frame.layout)
                         requireFeature(DesktopFeatures.TOUCH)
                         require(frame.ids.size <= capabilities.maxTouchContacts)
-                        touchInput.update(frame.ids, frame.xs, frame.ys, frame.down)
+                        checkNotNull(touches).update(frame.ids, frame.xs, frame.ys, frame.down)
                     }
                 } },
-                cancel = { synchronized(lock) { if (token == session && display != null) touchInput.cancel() } },
+                cancel = { synchronized(lock) { if (token == session && display != null) touches?.cancel() } },
                 diagnose = { Log.w("ShizukuDesktop", "Touch error ${it.code}: ${it.diagnostic}", it) },
                 operationLock = lock,
             )
@@ -168,6 +161,102 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
                 cleanup.addSuppressed(failure); throw cleanup
             }
             throw failure
+        }
+    }
+
+    private fun appIntent(component: String): Intent {
+        val activity = requireNotNull(ComponentName.unflattenFromString(component))
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(activity)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        val info = shellContext.packageManager.resolveActivity(intent, 0)?.activityInfo
+        desktopCheck(info?.isDesktopLaunchable == true, DesktopErrorCode.APP_UNAVAILABLE) { "Application cannot be launched" }
+        return intent
+    }
+
+    private fun launchOnDisplay(intent: Intent, displayId: Int) {
+        desktopCheck(displayId > 0 && display?.display?.displayId == displayId, DesktopErrorCode.DISPLAY_FAILED) {
+            "Refusing launch outside the owned display"
+        }
+        val activity = checkNotNull(intent.component)
+        val activities = shellContext.getSystemService(ActivityManager::class.java)
+        val options = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }.toBundle()
+        val existing = activities.getRunningTasks(100).firstOrNull {
+            isReusableDesktopTask(it, taskDisplayId.getInt(it), displayId, activity)
+        }
+        desktopOperation(DesktopErrorCode.LAUNCH_FAILED) {
+            if (existing == null) startActivity(intent, options)
+            else {
+                // Keep the app's back stack when switching back. Only tasks proven to
+                // belong to this display may be brought forward; never move phone tasks.
+                val manager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
+                Class.forName("android.app.IActivityManager").getMethod("moveTaskToFront",
+                    Class.forName("android.app.IApplicationThread"), String::class.java,
+                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Bundle::class.java)
+                    .invoke(manager, null, "com.android.shell", existing.taskId, 0, options)
+            }
+        }
+        val deadline = SystemClock.elapsedRealtime() + 2_000
+        while (true) {
+            // A target left in the background is not a successful switch. A known
+            // system clone chooser is allowed so the user can finish selection remotely.
+            val foreground = activities.getRunningTasks(100).firstOrNull { taskDisplayId.getInt(it) == displayId }
+            if (foreground != null && isDesktopLaunchTask(foreground, displayId, displayId, activity.packageName) { component ->
+                    runCatching { shellContext.packageManager.getActivityInfo(component, 0) }.getOrNull()
+                }) return
+            desktopCheck(SystemClock.elapsedRealtime() < deadline, DesktopErrorCode.LAUNCH_FAILED) {
+                "Application did not become foreground on the virtual display"
+            }
+            Thread.sleep(50)
+        }
+    }
+
+    override fun launchApp(session: String, layout: Int, inputEpoch: Int, component: String) = statusCall {
+        owned(session, layout)
+        requireFeature(DesktopFeatures.LAUNCH_APP)
+        checkNotNull(touchQueue).barrier(inputEpoch) {
+            // Advance input even when application validation fails, so the host can
+            // keep using this display without an ambiguous cancellation epoch.
+            val intent = appIntent(component)
+            launchOnDisplay(intent, checkNotNull(display).display.displayId)
+            desktopCheck(layoutValid(), DesktopErrorCode.LAYOUT_CHANGED) { "Layout changed during application launch" }
+            lastHeartbeat = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun configureWindowPolicies(displayId: Int) {
+        desktopCheck(displayId > 0 && display?.display?.displayId == displayId, DesktopErrorCode.DISPLAY_FAILED) {
+            "Refusing window policies outside the owned display"
+        }
+        if (Build.VERSION.SDK_INT < 31) return // Orientation policy API added in Android 12.
+        desktopOperation(DesktopErrorCode.DISPLAY_FAILED) {
+            // A shell app_process has no ApplicationSharedMemory/ActivityThread initialization.
+            // WindowManagerGlobal initializes app-only state on newer ROMs; bind directly instead.
+            val binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java).invoke(null, "window") as IBinder
+            val windowManager = Class.forName("android.view.IWindowManager\$Stub")
+                .getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            val windowManagerClass = Class.forName("android.view.IWindowManager")
+            if (Build.VERSION.SDK_INT >= 33) {
+                // Match DesktopDisplayFlags' trusted-display path. IME placement is independent
+                // of system decorations; the default fallback otherwise puts it on the phone.
+                val localImePolicy = 0 // WindowManager.DISPLAY_IME_POLICY_LOCAL (hidden API).
+                windowManagerClass.getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType).invoke(windowManager, displayId, localImePolicy)
+                val actualImePolicy = windowManagerClass.getMethod("getDisplayImePolicy", Int::class.javaPrimitiveType)
+                    .invoke(windowManager, displayId) as Int
+                check(actualImePolicy == localImePolicy) {
+                    "Virtual display $displayId rejected local IME policy: $actualImePolicy"
+                }
+                Log.i("ShizukuDesktop", "Display $displayId IME policy LOCAL applied")
+            }
+            // The browser owns the display's dimensions. Let WM handle app orientation inside
+            // that canvas (including portrait letterboxing), without rotating the output Surface.
+            // On vivo, the default secondary-display policy retains the old portrait bounds when
+            // a video requests landscape. This policy makes WM recompute those bounds on every
+            // request, including repeated fullscreen entry/exit, and survives display.resize().
+            windowManagerClass
+                .getMethod("setIgnoreOrientationRequest", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                .invoke(windowManager, displayId, true)
         }
     }
 
@@ -184,7 +273,8 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
     }
 
     private fun owned(session: String, layout: Int) {
-        desktopCheck(token == session && layout == DesktopProtocol.LAYOUT && display != null, DesktopErrorCode.STALE_SESSION) { "Stale desktop session/layout" }
+        desktopCheck(token == session && layout == layoutRevision && display != null, DesktopErrorCode.STALE_SESSION) { "Stale desktop session/layout" }
+        sessionFailure?.throwIfError()
         if (!layoutValid()) {
             runCatching { touches?.cancel() }
             throw DesktopException(DesktopErrorCode.LAYOUT_CHANGED, "Display layout changed; reconnect the virtual desktop")
@@ -203,7 +293,7 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
 
     override fun touch(session: String, frame: DesktopTouchFrame) {
         // Only enqueue here: no privileged operation, display lock or synchronous reply on the Binder thread.
-        if (Binder.getCallingUid() != hostUid || token != session || frame.layout != DesktopProtocol.LAYOUT) return
+        if (Binder.getCallingUid() != hostUid || token != session || frame.layout != layoutRevision) return
         touchQueue?.offer(frame)
     }
 
@@ -230,8 +320,30 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
         @Suppress("DEPRECATION") screen.getRealMetrics(metrics)
         return DesktopDisplayInfo().apply {
             displayId = screen.displayId; width = metrics.widthPixels; height = metrics.heightPixels
-            dpi = metrics.densityDpi; rotation = screen.rotation; layoutRevision = DesktopProtocol.LAYOUT
+            dpi = metrics.densityDpi; rotation = screen.rotation; layoutRevision = this@ShizukuDesktopUserService.layoutRevision
         }
+    }
+
+    /** Read task visibility rather than task existence: Back may only background a task. */
+    private fun visibleDesktopTask(): Boolean? = try {
+        val id = checkNotNull(display).display.displayId
+        check(id > 0)
+        val manager = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+        val method = if (Build.VERSION.SDK_INT >= 31) "getAllRootTaskInfos" else "getAllStackInfos"
+        val tasks = Class.forName("android.app.IActivityTaskManager").getMethod(method).invoke(manager) as List<*>
+        tasks.filterNotNull().any { task ->
+            task.javaClass.getField("displayId").getInt(task) == id &&
+                task.javaClass.getField("visible").getBoolean(task) &&
+                task.javaClass.getField("topActivity").get(task) != null
+        }
+    } catch (error: Exception) {
+        // Some ROMs omit hidden visibility APIs. Keep manual app selection working;
+        // inability to inspect tasks must neither stop the session nor claim it is empty.
+        if (!visibilityWarningLogged) {
+            visibilityWarningLogged = true
+            Log.w("ShizukuDesktop", "Task visibility unavailable; automatic app picker disabled", error)
+        }
+        null
     }
 
     private fun snapshotState() = DesktopSessionState().apply {
@@ -244,6 +356,8 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
             used -> DesktopSessionState.STOPPED
             else -> DesktopSessionState.IDLE
         }
+        desktopIdle = idleTracker.update(if (this@ShizukuDesktopUserService.display != null) visibleDesktopTask() else null,
+            SystemClock.elapsedRealtime())
         enabledFeatures = sessionFeatures
         inputEpoch = touchQueue?.inputEpoch ?: lastInputEpoch
         display = if (this@ShizukuDesktopUserService.display != null) displayInfo() else actualDisplay
@@ -272,6 +386,50 @@ class ShizukuDesktopUserService(context: Context) : IDesktopService.Stub() {
     override fun cancelInput(session: String, layout: Int, inputEpoch: Int) = statusCall {
         owned(session, layout)
         checkNotNull(touchQueue).barrier(inputEpoch) {}
+    }
+
+    override fun resize(session: String, layout: Int, inputEpoch: Int, target: Surface,
+        width: Int, height: Int, dpi: Int) = DesktopStateResult().apply {
+        var adopted = false
+        status = statusCall {
+            owned(session, layout)
+            requireFeature(DesktopFeatures.RESIZE_DISPLAY)
+            val requested = DesktopDisplayConfig(width, height, dpi)
+            desktopCheck(target.isValid, DesktopErrorCode.INVALID_ARGUMENT) { "Invalid replacement Surface" }
+            val nextRevision = Math.incrementExact(layoutRevision)
+            try {
+                checkNotNull(touchQueue).barrier(inputEpoch) {
+                    val current = checkNotNull(display)
+                    desktopOperation(DesktopErrorCode.DISPLAY_FAILED) {
+                        current.resize(width, height, requested.dpi)
+                    }
+                    config = requested
+                    val deadline = SystemClock.elapsedRealtime() + 2_000
+                    while (!layoutValid()) {
+                        desktopCheck(SystemClock.elapsedRealtime() < deadline, DesktopErrorCode.LAYOUT_CHANGED) {
+                            "Display did not reach requested ${width}x${height} within 2 seconds"
+                        }
+                        Thread.sleep(20)
+                    }
+                    desktopOperation(DesktopErrorCode.DISPLAY_FAILED) { current.surface = target }
+                    val previous = surface
+                    surface = target
+                    adopted = true
+                    previous?.release()
+                    touches = DesktopTouch(requested, ::inject)
+                    layoutRevision = nextRevision
+                    actualDisplay = displayInfo()
+                    lastHeartbeat = SystemClock.elapsedRealtime()
+                    state = snapshotState()
+                }
+            } catch (error: Exception) {
+                // The caller cannot safely resume the old layout after a partially applied resize.
+                sessionFailure = desktopServiceStatus { throw error }
+                throw error
+            }
+        }
+        // This process owns only its received handle; the host retains its consumer until acknowledgement/death.
+        if (!adopted) target.release()
     }
 
     override fun stop(session: String) = statusCall {

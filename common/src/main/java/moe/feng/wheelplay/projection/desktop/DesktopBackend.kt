@@ -18,7 +18,13 @@ internal interface DesktopBackend {
 internal interface DesktopConnection : AutoCloseable {
     val uid: Int
     val capabilities: ProjectionCapabilities
-    fun start(surface: Surface, component: String, config: DesktopDisplayConfig): DesktopDisplayInfo
+    val supportsResize: Boolean get() = false
+    val supportsAppLaunch: Boolean get() = false
+    fun launchApp(component: String): Unit =
+        throw DesktopException(DesktopErrorCode.UNSUPPORTED_CAPABILITY, "App launching was not negotiated")
+    fun start(surface: Surface, component: String, config: DesktopDisplayConfig, systemDecorations: Boolean = false): DesktopDisplayInfo
+    fun resize(surface: Surface, config: DesktopDisplayConfig): DesktopDisplayInfo =
+        throw DesktopException(DesktopErrorCode.UNSUPPORTED_CAPABILITY, "Display resizing was not negotiated")
     fun touch(contacts: List<ProjectionContact>)
     fun cancelInput()
     fun back()
@@ -30,7 +36,7 @@ internal interface DesktopConnection : AutoCloseable {
 }
 
 internal object DesktopProtocol {
-    const val VERSION = 7
+    const val VERSION = 11
     const val LAYOUT = 1
     const val SOURCE_ID = ProjectionSourceIds.ANDROID_DESKTOP
 }

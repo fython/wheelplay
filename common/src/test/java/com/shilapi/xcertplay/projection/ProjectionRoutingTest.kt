@@ -14,7 +14,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class ProjectionRoutingTest {
-    private class Source(val name: String, val touches: Int, val desktop: Boolean = false) : ProjectionSession {
+    private class Source(val name: String, val touches: Int, val desktop: Boolean = false,
+        override val requiresVersionedInput: Boolean = false) : ProjectionSession {
         override val descriptor = SourceDescriptor(name, name)
         override val capabilities = ProjectionCapabilities(setOf(VideoIngressKind.FRAMEBUFFER), touches, pointerInput = desktop, keyboardInput = desktop)
         override var inputReady = touches > 0
@@ -25,6 +26,27 @@ class ProjectionRoutingTest {
         override fun stop() = CompletableFuture.completedFuture(Unit)
     }
     @After fun cleanup() { projectionSessions.stop().join(); WebSession.stop() }
+
+    @Test fun resizableDesktopRejectsLegacyInputAndOldMediaAfterResize() {
+        val app = RuntimeEnvironment.getApplication()
+        WebListenSettings.saveHttpsEnabled(app, false); WebSession.start(app)
+        val source = Source("android-desktop", 1, requiresVersionedInput = true)
+        projectionSessions.adopt(source, emptySet())
+        val first = WebSession.beginVideo(1280, 720); WebSession.setVideoActive(first, true)
+        val session = WebSession.mediaSnapshot().sessionId
+        val owner = Any(); WebSession.touch.claim(owner)
+        val contacts = listOf(ProjectionContact(0, .5, .5, true))
+        assertFalse(WebSession.legacyTouch(owner, contacts, 1))
+        assertTrue(WebSession.mediaTouch(owner, session, first, contacts, 2))
+        val next = WebSession.beginVideo(1920, 1080); WebSession.setVideoActive(next, true)
+        assertFalse(WebSession.mediaTouch(owner, session, first, contacts, 3))
+        assertFalse(WebSession.legacyTouch(owner, contacts, 4))
+        assertTrue(WebSession.mediaTouch(owner, session, next, contacts, 5))
+        WebSession.publish(first, byteArrayOf(1)); assertNull(WebSession.frame)
+        WebSession.publish(next, byteArrayOf(2)); WebSession.endVideo(first)
+        assertEquals(1920, WebSession.frame!!.width)
+        assertArrayEquals(byteArrayOf(2), WebSession.frame!!.jpeg)
+    }
 
     @Test fun oldVideoAndInputCannotCrossSourceSwitchIncludingEmptyReleases() {
         val app = RuntimeEnvironment.getApplication()

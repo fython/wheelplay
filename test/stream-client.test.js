@@ -5,13 +5,14 @@ import vm from 'node:vm';
 import { resourceStrings } from '../scripts/resource-strings.mjs';
 const messages = resourceStrings('values-zh-rCN');
 
-const source = ['text.js', 'source-control.js', 'desktop-input.js', 'browser-audio.js', 'browser-location.js', 'browser-media-session.js', 'app.js']
+const source = ['text.js', 'source-control.js', 'desktop-input.js', 'desktop-apps.js', 'browser-audio.js', 'browser-location.js', 'browser-media-session.js', 'app.js']
   .map(name => readFileSync(new URL(`../common/src/main/assets/web/${name}`, import.meta.url), 'utf8')
     .replace(/^import .*;$/gm, '').replaceAll('export function', 'function')).join('\n');
 function fixture({ storedCanvas = null, storedMode = null, storedWebgl = null, processorAvailable = true, storedIgnoreZoom = null, storageDisabled = false, canvasAvailable = true, supportsWebp = false,
   geometry = null, visual = null, mediaSession = null, locationBrowser = null, storedDebug = null, rtcStats = null,
   storedAutoFullscreen = null, fullscreen = 'supported', codeDenied = false, resume = () => ({ token: 'session-token', name: 'Chrome' }) } = {}) {
   const contextRequests = [];
+  const intervals = new Map();
   const elements = new Map(), timers = new Map(), raf = new Map(), sockets = [], peers = [], draws = [];
   const preferences = new Map(storedCanvas === null ? [] : [['wheelplay.canvasVideo', storedCanvas]]);
   if (storedIgnoreZoom !== null) preferences.set('wheelplay.ignoreBrowserZoom', storedIgnoreZoom);
@@ -42,6 +43,8 @@ function fixture({ storedCanvas = null, storedMode = null, storedWebgl = null, p
       classList: { toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); }, contains: name => classes.has(name) },
       remove() { this.hidden = true; this.removed = true; },
       insertBefore(child) { child.removed = false; },
+      children: [], append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
+      querySelectorAll() { return this.children; },
       removeAttribute() {}, setAttribute() {}, setPointerCapture() {}, focus() {},
       open: false, modalCalls: 0,
       showModal() { this.open = true; this.modalCalls++; },
@@ -69,7 +72,7 @@ function fixture({ storedCanvas = null, storedMode = null, storedWebgl = null, p
     async setLocalDescription() {}
     close() { this.closed = true; }
   }
-  const document = { createElement(tag) { assert.equal(tag, 'video'); const video = element('video'); createdVideos.push(video); return video; }, getElementById: element, fullscreenElement: null, documentElement: {},
+  const document = { createElement(tag) { if (tag !== 'video') return element('created-' + elements.size); const video = element('video'); createdVideos.push(video); return video; }, getElementById: element, fullscreenElement: null, documentElement: {},
     addEventListener(name, fn) { documentEvents[name] = fn; },
     exitFullscreen() {
       fullscreenCalls.push('exit'); this.fullscreenElement = null;
@@ -106,7 +109,9 @@ function fixture({ storedCanvas = null, storedMode = null, storedWebgl = null, p
     ArrayBuffer, DataView, Blob,
     RTCPeerConnection: Peer, performance: { now: () => clockNow },
     setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, { fn, delay, at: clockNow + delay }); return id; },
-    clearTimeout(id) { timers.delete(id); }, setInterval() { return 0; }, clearInterval() {},
+    clearTimeout(id) { timers.delete(id); },
+    setInterval(fn, delay) { const id = ++nextTimer; intervals.set(id, { fn, delay }); return id; },
+    clearInterval(id) { intervals.delete(id); },
     requestAnimationFrame(fn) { const frame = ++nextFrame; raf.set(frame, fn); return frame; },
     cancelAnimationFrame(frame) { raf.delete(frame); },
     fetch: async url => {
@@ -124,6 +129,7 @@ function fixture({ storedCanvas = null, storedMode = null, storedWebgl = null, p
   context.wheelplayMessages = messages;
   vm.runInNewContext(source, context);
   return { element, sockets, timers, peers, draws, preferences, contextRequests, raf, videoCallbacks, document, fullscreenCalls, createdVideos, processors, visualViewport, visualEvents,
+    window: context.window, heartbeat() { [...intervals.values()].find(timer => timer.delay === 400)?.fn(); },
     reportViewport() {
       const [id, timer] = [...timers].find(([, t]) => t.delay === 180);
       timers.delete(id); timer.fn();
@@ -663,14 +669,14 @@ test('a short split-screen viewport sends a valid canvas through the real zoom/s
     visual: { width: 960, height: 400, scale: 1, offsetLeft: 0, offsetTop: 0 } });
   const ws = await f.connect();
   f.reportViewport();
-  assert.deepEqual(ws.sent.find(m => m.type === 'viewport'), { type: 'viewport', width: 960, height: 336 });
+  assert.deepEqual(ws.sent.find(m => m.type === 'viewport'), { type: 'viewport', width: 960, height: 336, scale: 1 });
   Object.assign(f.visualViewport, { width: 640, height: 400 / 1.5, scale: 1.5 });
   f.visualEvents.resize(); f.reportViewport();
   const surface = f.element('display');
   assert.equal(surface.classList.contains('ignore-browser-zoom'), true);
   assert.equal(surface.style.transform, `scale(${1 / 1.5})`);
   const report = ws.sent.filter(m => m.type === 'viewport').at(-1);
-  assert.deepEqual(report, { type: 'viewport', width: 1010, height: 320 });
+  assert.deepEqual(report, { type: 'viewport', width: 1010, height: 320, scale: 1.5 });
   assert.ok(Math.abs(report.width / report.height - 960 / 304) < 0.01);
   const count = ws.sent.length;
   f.visualEvents.resize(); f.reportViewport();
@@ -679,7 +685,49 @@ test('a short split-screen viewport sends a valid canvas through the real zoom/s
   f.reportViewport();
   assert.equal(surface.classList.contains('ignore-browser-zoom'), false);
   assert.equal(surface.style.transform, undefined);
-  assert.deepEqual(ws.sent.filter(m => m.type === 'viewport').at(-1), { type: 'viewport', width: 960, height: 336 });
+  assert.deepEqual(ws.sent.filter(m => m.type === 'viewport').at(-1), { type: 'viewport', width: 960, height: 336, scale: 1 });
+});
+
+test('scale-only changes are reported even when the physical canvas size stays the same', async () => {
+  const f = fixture({ storedIgnoreZoom: 'true', geometry: { width: 1280, height: 720, top: 0 },
+    visual: { width: 1280, height: 720, scale: 1, offsetLeft: 0, offsetTop: 0 } });
+  const ws = await f.connect(); f.reportViewport();
+  assert.deepEqual(ws.sent.filter(m => m.type === 'viewport').at(-1), { type: 'viewport', width: 1280, height: 720, scale: 1 });
+  Object.assign(f.visualViewport, { width: 640, height: 360, scale: 2 });
+  f.visualEvents.resize(); f.reportViewport();
+  const reports = ws.sent.filter(m => m.type === 'viewport');
+  assert.equal(reports.length, 2);
+  assert.deepEqual(reports.at(-1), { type: 'viewport', width: 1280, height: 720, scale: 2 });
+  f.visualEvents.resize(); f.reportViewport();
+  assert.equal(ws.sent.filter(m => m.type === 'viewport').length, 2);
+});
+
+test('DPR-only device emulation changes renegotiate without resize or visualViewport events', async () => {
+  const f = fixture({ geometry: { width: 430, height: 800, top: 0 } });
+  f.window.devicePixelRatio = 1;
+  const ws = await f.connect(); f.reportViewport();
+  assert.deepEqual(ws.sent.filter(m => m.type === 'viewport').at(-1), { type: 'viewport', width: 430, height: 800, scale: 1 });
+  for (const scale of [2, 3, 1.5, 1]) {
+    f.window.devicePixelRatio = scale;
+    f.heartbeat(); f.reportViewport();
+    assert.deepEqual(ws.sent.filter(m => m.type === 'viewport').at(-1),
+      { type: 'viewport', width: Math.round(430 * scale / 2) * 2, height: 800 * scale, scale });
+  }
+  const count = ws.sent.filter(m => m.type === 'viewport').length;
+  f.heartbeat();
+  assert.equal([...f.timers.values()].filter(timer => timer.delay === 180).length, 0);
+  assert.equal(ws.sent.filter(m => m.type === 'viewport').length, count);
+  f.element('settings-disconnect').click();
+  f.window.devicePixelRatio = 2; f.heartbeat();
+  assert.equal(ws.sent.filter(m => m.type === 'viewport').length, count);
+});
+
+test('a tall simulated phone reports its actual portrait dimensions and DPR', async () => {
+  const f = fixture({ geometry: { width: 390, height: 844, top: 0 } });
+  f.window.devicePixelRatio = 3;
+  const ws = await f.connect(); f.reportViewport();
+  assert.deepEqual(ws.sent.filter(m => m.type === 'viewport').at(-1),
+    { type: 'viewport', width: 1170, height: 2532, scale: 3 });
 });
 
 test('unsupported viewport shapes never reach Android as invalid control messages', async () => {
@@ -1177,4 +1225,41 @@ test('the paired socket publishes phone state to Media Session and clears it bef
   const count = ws.sent.length; pause(); assert.equal(ws.sent.length, count);
   ws.onmessage({ data: JSON.stringify({ ...state, revision: 2 }) });
   assert.equal(session.metadata, null);
+});
+
+test('desktop picker rejects retired responses and keeps input blocked while idle or open', async () => {
+  const f = fixture(), ws = await f.connect(); f.frame(ws);
+  const receive = data => ws.onmessage({ data: JSON.stringify(data) });
+  const status = desktop => receive({ type: 'status', width: 1280, height: 720, streaming: true, backButton: true, desktop });
+  status({ generation: 1, idle: true, selected: 'app/.Main', switching: false });
+  assert.equal(f.element('desktop-apps-dialog').open, true);
+  const first = ws.sent.findLast(message => message.type === 'desktop-action');
+  assert.equal(first.action, 'list');
+  const count = ws.sent.length;
+  f.pointer('pointerdown', 100, 'touch-surface'); f.element('desktop-back').click();
+  assert.equal(ws.sent.length, count);
+  status({ generation: 2, idle: true, selected: 'other/.Main', switching: false });
+  const second = ws.sent.findLast(message => message.type === 'desktop-action');
+  receive({ ...first, type: 'desktop-action-result', result: 'listed', apps: [{ component: 'old/.Main', label: 'Old', packageName: 'old' }] });
+  assert.equal(f.element('desktop-apps-list').children.length, 0, 'Old generation must not populate a new picker');
+  receive({ ...second, type: 'desktop-action-result', result: 'listed', apps: [{ component: 'other/.Main', label: 'Other', packageName: 'other' }] });
+  assert.equal(f.element('desktop-apps-list').children.length, 1);
+  f.element('desktop-apps-close').click();
+  status({ generation: 2, idle: true, selected: 'other/.Main', switching: false });
+  assert.equal(f.element('desktop-apps-dialog').open, false, 'Idle heartbeat must respect dismissal');
+  assert.equal(f.element('desktop-idle').hidden, false);
+  f.element('desktop-idle-open').click();
+  const listing = ws.sent.findLast(message => message.type === 'desktop-action');
+  receive({ ...listing, type: 'desktop-action-result', result: 'listed', apps: [] });
+  f.element('desktop-apps-reopen').click();
+  const launch = ws.sent.findLast(message => message.type === 'desktop-action');
+  assert.equal(launch.component, 'other/.Main');
+  f.element('desktop-apps-reopen').click();
+  assert.equal(ws.sent.findLast(message => message.type === 'desktop-action').requestId, launch.requestId, 'Launch requests are not duplicated');
+  f.advance(10000);
+  assert.equal(f.element('desktop-apps-reopen').disabled, false);
+  assert.equal(f.element('desktop-apps-dialog').open, true, 'Launch timeout remains recoverable');
+  ws.close();
+  assert.equal(f.element('desktop-apps-dialog').open, false);
+  assert.equal(f.element('desktop-idle').hidden, true);
 });

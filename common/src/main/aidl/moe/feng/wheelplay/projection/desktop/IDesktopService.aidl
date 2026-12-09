@@ -8,7 +8,7 @@ import moe.feng.wheelplay.projection.desktop.DesktopStartResult;
 import moe.feng.wheelplay.projection.desktop.DesktopStatus;
 import moe.feng.wheelplay.projection.desktop.DesktopTouchFrame;
 
-/** Version 7. One handshake and one immutable display per helper; session calls require the host UID.
+/** Version 10. One handshake and one resizable display per helper; session calls require the host UID.
  * Control results carry DesktopStatus: zero for success, stable DesktopErrorCode plus diagnostics on failure.
  * Malformed Parcel data and Binder transport failures use Android's standard exceptions.
  */
@@ -29,6 +29,11 @@ interface IDesktopService {
     DesktopStatus cancelInput(String token, int layout, int inputEpoch) = 6;
     // Read-only diagnostic snapshot; does not renew the watchdog.
     DesktopStateResult getState(String token) = 7;
+    // Keeps displayId; updates dimensions and DPI together. Advances layout and input epoch; success confirms old Surface detachment.
+    DesktopStateResult resize(String token, int layout, int inputEpoch, in Surface surface, int width, int height, int dpi) = 8;
+    // Cancels old-app input, then brings an app to the existing display. Does not replace its Surface/layout.
+    // Launch validation runs after the epoch barrier; an unavailable app still consumes the input epoch.
+    DesktopStatus launchApp(String token, int layout, int inputEpoch, String component) = 9;
     // Shizuku reserved destroy transaction. Client also waits for Binder death to confirm cleanup.
     void destroy() = 16777114;
 }
