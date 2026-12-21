@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Reference head-unit identity from DiAuto. See docs/upstream/THIRD_PARTY_NOTICES.md.
 package com.shilapi.xcertplay.projection.androidauto
 
 import java.security.KeyFactory
