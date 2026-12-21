@@ -3,35 +3,27 @@ package com.shilapi.xcertplay.projection.androidauto
 import com.shilapi.xcertplay.androidauto.AapFraming
 import java.io.DataInputStream
 import java.io.OutputStream
-import java.math.BigInteger
 import java.nio.ByteBuffer
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
-import java.util.Date
 import javax.net.ssl.*
-import org.bouncycastle.asn1.x500.X500Name
-import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
-import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 
 /** AAP is TLS carried in channel-zero envelopes, not TLS over the underlying socket directly. */
 internal class AapTls(clientMode: Boolean = true) {
     internal val engine: SSLEngine
     init {
-        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-        val name = X500Name("CN=WheelPlay Android Auto")
-        val certificate = JcaX509CertificateConverter().getCertificate(JcaX509v3CertificateBuilder(
-            name, BigInteger(128, SecureRandom()), Date(System.currentTimeMillis() - 86400000),
-            Date(System.currentTimeMillis() + 365L * 86400000), name, pair.public
-        ).build(JcaContentSignerBuilder("SHA256withRSA").build(pair.private)))
+        // Android Auto validates the head-unit certificate during the handshake.
+        // Use the Google-Android-Reference identity instead of a fresh self-signed
+        // certificate, which Android Auto 18.x rejects with communication error 7.
+        val certificate = AapReferenceIdentity.certificate()
+        val privateKey = AapReferenceIdentity.privateKey()
         val password = CharArray(0)
         val keys = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null); setKeyEntry("headunit", pair.private, password, arrayOf(certificate))
+            load(null); setKeyEntry("headunit", privateKey, password, arrayOf(certificate))
         }
         val km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, password) }
-        // AAP peers use protocol-specific/self-signed certificates; this is not HTTPS trust.
+        // AAP peers use protocol-specific head-unit certificates; this is not HTTPS trust.
         // Access is limited to an explicitly selected USB device or phone endpoint.
         val trust = object : X509TrustManager {
             override fun getAcceptedIssuers() = emptyArray<X509Certificate>()

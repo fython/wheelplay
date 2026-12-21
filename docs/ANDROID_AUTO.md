@@ -1,6 +1,6 @@
 # Android Auto 协议接入（实验版）
 
-基线：main `4a68a2e`（#33）。本阶段增加真正的 AAP 会话，不使用诊断视频代替手机画面。代码已实现 USB AOA 和显式 TCP 连接，仍需 Android Auto 手机真机验收；模拟端测试不能证明所有手机版本兼容。
+基线：main `4a68a2e`（#33）。本阶段增加真正的 AAP 会话，不使用诊断视频代替手机画面。代码已实现 USB AOA 和显式 TCP 连接，并已在拯救者 Y70（LineageOS 23.2 / Android 16）+ Android Auto 18.2.664664 上验证本机 Head Unit Server 的首次设置与画面投射；USB、音频、触控及其他版本仍待真机验收。
 
 ## 连接
 
@@ -24,7 +24,7 @@
 
 ## 已实现的协议路径
 
-1. 明文 AAP 版本交换；channel 0 封装 TLS 1.2 握手；认证完成消息。每个会话生成自己的自签名 RSA 身份，没有复制外部项目的证书私钥。AAP 的自签名证书互信仅用于用户选定的手机连接，不能用于 HTTPS。
+1. 明文 AAP 版本交换；channel 0 封装 TLS 1.2 握手；认证完成消息。车机身份使用 DiAuto/OpenHeadunit 公开的 Google-Android-Reference 参考证书及私钥（issuer 为 `Google Automotive Link`），替代每次会话生成的自签名 RSA 身份。Android Auto 18.x 的安全检查会以“通信错误 7”拒绝自签名车机证书；该身份仅用于 AAP TLS 握手，不用于 HTTPS。
 2. 服务发现，通道开放、ping、导航焦点、音频焦点、结束会话。只发布实现的传感器、视频、触控、三路 PCM 和可选麦克风通道。
 3. 媒体 setup/config/start/stop；视频逐片解密、有界重组，**每片 ACK**，不等待完整帧或浏览器消费。完整 Annex-B 访问单元进入独立有界视频队列，SPS/PPS 转换为 avcC 后配置公共输出。溢出丢弃积压并请求 IDR。
 4. 触控快照转换为 DOWN / POINTER_DOWN / MOVE / POINTER_UP / UP；UP 包包含正在抬起的手指，稳定 ID 与 actionIndex 对应；重复快照不制造新 DOWN。队列溢出断开会话，防止漏发抬手后继续运行。
@@ -42,6 +42,8 @@
 待真机验收：至少一台 Android Auto 手机通过 USB 完成首次授权、投屏、触控、媒体/导航声音、语音助手和拔插重连；TCP 路径实际连接 Head Unit Server；切换 CarPlay/AA/诊断源、多次进入退出、慢浏览器回退、静止画面恢复、关闭麦克风后的无录音验证。测试需记录宿主/手机型号、Android/AA 版本、线材/OTG 和浏览器。
 
 本机入口另需验证：未安装/已停用 AA、首次设置跳转及返回、服务器未启动时提示、再次点击恢复引导、服务器已运行时一键连接、手机重启后恢复、音频焦点/语音助手，以及连接成功后从车机浏览器控制。自动化测试覆盖本机与远程地址隔离、缺失/停用 AA 的可用性和连接失败后恢复引导。
+
+已在本机 TCP 路径完成一次真机验证（2026-12-21）：拯救者 Y70（LineageOS 23.2 UNOFFICIAL，Android 16，Android Auto 18.2.664664）通过本机 Head Unit Server 完成首次设置、通知使用权授权与画面投射。首次预检会等待用户在手机上开启 Android Auto 通知使用权，期间可能超过 15 秒没有 AAP 数据；TCP 读取空闲超时已从 15 秒放宽到 300 秒。USB、触控、音频、语音助手、断开重连及其他版本仍待验证。
 
 未实现：自动无线发现/配对、浏览器音频和麦克风、Now Playing 元数据、车载通话 HFP、AA 导航元数据、动态分辨率、HEVC、自动重连。不能据此将 #28 的完整 Android Auto 验收标为完成。
 

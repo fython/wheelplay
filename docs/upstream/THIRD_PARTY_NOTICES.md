@@ -46,4 +46,6 @@ The maneuver PNGs under `shared/src/main/assets/byd-hud-icons` were imported fro
 
 ## Android Auto protocol research
 
-The AAP wire field definitions and transport behavior were studied in [DiAuto at f304672](https://github.com/shihabal3amri/DiAuto/tree/f3046721814bff289a78e58f597b45d895efbb95) (AGPL-3.0). WheelPlay's adapter uses its own bounded wire codec and projection lifecycle; no upstream private keys or proprietary ICCOA runtime are included. MiAuto's public SDK documentation was used to identify the CarLink runtime dependency. See `docs/ANDROID_AUTO.md`.
+The AAP wire field definitions and transport behavior were studied in [DiAuto at f304672](https://github.com/shihabal3amri/DiAuto/tree/f3046721814bff289a78e58f597b45d895efbb95) (AGPL-3.0). WheelPlay's adapter uses its own bounded wire codec and projection lifecycle. MiAuto's public SDK documentation was used to identify the CarLink runtime dependency. See `docs/ANDROID_AUTO.md`.
+
+`common/src/main/java/com/shilapi/xcertplay/projection/androidauto/AapReferenceIdentity.kt` contains the `Google-Android-Reference` reference head-unit certificate and private key published in [DiAuto](https://github.com/shihabal3amri/DiAuto/tree/main/app/src/main/res/raw) (AGPL-3.0). It is used only for the AAP TLS handshake so Android Auto's head-unit certificate check accepts the emulated unit. The file is marked AGPL-3.0-only; the license text is in `docs/licenses/DiAuto-AGPL-3.0.txt`. No proprietary ICCOA runtime is included.
